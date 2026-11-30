@@ -1,0 +1,197 @@
+using System.Globalization;
+using System.Text.Json;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.YouTube.Account;
+using Jellyfin.Plugin.YouTube.Diagnostics;
+using Jellyfin.Plugin.YouTube.Downloads;
+using Jellyfin.Plugin.YouTube.Google;
+using Jellyfin.Plugin.YouTube.Library;
+using Jellyfin.Plugin.YouTube.Network;
+using Jellyfin.Plugin.YouTube.Search;
+using Jellyfin.Plugin.YouTube.Youtube;
+using Jellyfin.Plugin.YouTube.YtDlp;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Jellyfin.Plugin.YouTube.Admin;
+
+/// <summary>What an administrator may set for one user; a null leaves the server's setting.</summary>
+public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? PreferDownload);
+
+/// <summary>
+/// For administrators: the state of yt-dlp and installing it, the downloaded videos, and each user's YouTube settings.
+/// A user's Google sign-in itself is never shown or handed out; it can only be disconnected.
+/// </summary>
+[ApiController]
+[Authorize(Policy = Policies.RequiresElevation)]
+[Route("YouTube/admin")]
+public sealed class AdminController(
+    Tools tools, UserStore users, CreatorFeeds feeds, SyncService sync, IUserManager accounts, MyLibrary library,
+    SearchStore searches, SearchService searching, DownloadStore downloads, Downloader downloader, ProxyStore proxies, CookieStore cookies,
+    DamagedFiles damaged)
+    : ControllerBase
+{
+    private static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160, 4320];
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    [HttpGet("status")]
+    public async Task<ActionResult> Status(CancellationToken cancellationToken)
+    {
+        var everyone = users.All();
+        var followed = everyone.Values.SelectMany(u => u.Creators).DistinctBy(c => c.ChannelId).ToList();
+        var stored = downloads.All();
+        return Answer(new
+        {
+            YtDlp = await tools.StateAsync(tools.YtDlpPath, cancellationToken).ConfigureAwait(false),
+            Deno = await tools.StateAsync(tools.DenoPath, cancellationToken).ConfigureAwait(false),
+            tools.Installing,
+            Users = everyone.Count(u => u.Value.Creators.Count > 0),
+            Creators = followed.Count,
+            Log = DebugLog.Today,
+            Network = new
+            {
+                Proxies = proxies.All().Count, ProxiesFailed = proxies.All().Count(p => p.Health.Failed),
+                Cookies = cookies.All().Count, CookiesFailed = cookies.All().Count(c => c.Health.Failed),
+                Blocked = proxies.Configured && proxies.Pick() is null,
+                ProxiesDamaged = proxies.Broken.Count,
+            },
+            Downloads = new { stored.Count, Bytes = stored.Sum(d => d.Size), Running = downloader.Running.Count, Folder = downloads.Folder },
+            Problems = followed.Select(c => new { c.Title, feeds.Peek(c.ChannelId)?.Error }).Where(p => p.Error is not null),
+        });
+    }
+
+    /// <summary>Downloads yt-dlp and Deno, or brings the installed copies up to date.</summary>
+    [HttpPost("tools")]
+    public async Task<ActionResult> Install(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await tools.InstallAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ToolError error)
+        {
+            return StatusCode(502, new { detail = error.Message });
+        }
+
+        sync.Wake();
+        return await Status(cancellationToken).ConfigureAwait(false);
+    }
+
+    // ── damaged files ───────────────────────────────────────────────────────
+
+    [HttpGet("damaged")]
+    public ActionResult Damaged()
+        => Answer(damaged.All(id => accounts.GetUserById(id)?.Username));
+
+    /// <summary>Puts the spare copy in a damaged file's place.</summary>
+    [HttpPost("damaged/restore")]
+    public ActionResult RestoreDamaged([FromQuery] string file)
+        => damaged.Restore(file) ? Damaged() : NotFound(new { detail = "that is not a damaged file with a copy that can be used" });
+
+    /// <summary>Deletes one of the damaged files, so that what it held can be made anew.</summary>
+    [HttpDelete("damaged")]
+    public ActionResult DeleteDamaged([FromQuery] string file)
+        => damaged.Delete(file) ? Damaged() : NotFound(new { detail = "that is not a damaged file" });
+
+    // ── users ───────────────────────────────────────────────────────────────
+
+    [HttpGet("users")]
+    public ActionResult Users()
+        => Answer(accounts.GetUsers().OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase).Select(u => Row(u)).ToList());
+
+    [HttpGet("users/{userId:guid}")]
+    public Task<ActionResult> Details(Guid userId) => For(userId, _ => Task.CompletedTask);
+
+    [HttpPost("users/{userId:guid}/creators")]
+    public Task<ActionResult> Add(Guid userId, [FromBody] AddCreator request, CancellationToken cancellationToken)
+        => For(userId, user => library.AddAsync(user, request.Address, cancellationToken));
+
+    [HttpDelete("users/{userId:guid}/creators/{channelId}")]
+    public Task<ActionResult> Remove(Guid userId, string channelId, CancellationToken cancellationToken)
+        => For(userId, user => library.RemoveAsync(user, channelId, cancellationToken));
+
+    [HttpDelete("users/{userId:guid}/google")]
+    public Task<ActionResult> Disconnect(Guid userId, CancellationToken cancellationToken)
+        => For(userId, user => library.DisconnectAsync(user, cancellationToken));
+
+    [HttpDelete("users/{userId:guid}/search")]
+    public Task<ActionResult> ClearSearch(Guid userId, CancellationToken cancellationToken)
+        => For(userId, user => searching.ClearAsync(user, cancellationToken));
+
+    [HttpPut("users/{userId:guid}/settings")]
+    public Task<ActionResult> Set(Guid userId, [FromBody] UserSettings wanted, CancellationToken cancellationToken) => For(userId, user =>
+    {
+        if (wanted.MinQuality is { } quality && !Qualities.Contains(quality)) throw new Refusal(422, "that is not one of the qualities offered");
+        var preferences = new UserPreferences(wanted.SearchBlocked, wanted.MinQuality, wanted.PreferDownload);
+        DebugLog.Write("admin", $"settings for {DebugLog.User(user)}: search blocked={wanted.SearchBlocked}, minimum quality={wanted.MinQuality?.ToString(CultureInfo.InvariantCulture) ?? "server's"}, prefers download={wanted.PreferDownload?.ToString() ?? "server's"}");
+        return users.UpdateAsync(user,
+            data => data with { Preferences = preferences == UserPreferences.Default ? null : preferences }, cancellationToken);
+    });
+
+    // ── downloads ───────────────────────────────────────────────────────────
+
+    [HttpGet("downloads")]
+    public ActionResult Downloaded() => Answer(new
+    {
+        Running = downloader.Running.Select(j => new { j.VideoId, j.Title, j.Quality, j.Stage, j.Fraction }),
+        Videos = downloads.All().Select(d => new { d.VideoId, d.Title, d.Quality, d.Codec, d.Size, d.DownloadedAt, d.UsedAt }),
+    });
+
+    /// <summary>Stops a download, or removes a downloaded video.</summary>
+    [HttpDelete("downloads/{videoId}")]
+    public ActionResult Delete(string videoId)
+    {
+        if (!YoutubeAddress.IsVideoId(videoId)) return NotFound();
+        DebugLog.Write("admin", $"{videoId}: removing its downloads");
+        downloader.Stop(videoId);
+        downloads.Delete(videoId);
+        return Downloaded();
+    }
+
+    private object Row(User account, bool details = false)
+    {
+        var data = users.Get(account.Id);
+        var search = searches.Get(account.Id);
+        return new
+        {
+            Id = account.Id.ToString("N"),
+            Name = account.Username,
+            Creators = data.Creators.Count,
+            Google = data.Google is not null,
+            Damaged = users.Damaged(account.Id) != UserParts.None || searches.Damaged(account.Id),
+            GoogleName = data.Google?.AccountName,
+            SearchBlocked = data.Preferences?.SearchBlocked == true,
+            SearchResults = search.Saved.Count + search.Found.Count,
+            data.Preferences?.MinQuality,
+            data.Preferences?.PreferDownload,
+            Following = !details ? null : data.Creators.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+                .Select(c => new { c.ChannelId, c.Title, c.Thumbnail, c.FromGoogle, Status = library.Status(c.ChannelId) }).ToList(),
+            Limit = library.Limit,
+        };
+    }
+
+    /// <summary>Does something for a user of this server and answers with how they stand afterwards.</summary>
+    private async Task<ActionResult> For(Guid userId, Func<Guid, Task> act)
+    {
+        if (accounts.GetUserById(userId) is not { } account) return NotFound(new { detail = "no such user" });
+        try
+        {
+            await act(userId).ConfigureAwait(false);
+        }
+        catch (Refusal refusal)
+        {
+            return StatusCode(refusal.Status, new { detail = refusal.Message });
+        }
+        catch (GoogleError error)
+        {
+            return StatusCode(502, new { detail = error.Message });
+        }
+
+        return Answer(Row(account, details: true));
+    }
+
+    // Written out as elements: the server's JSON settings would otherwise change the casing the page reads
+    private OkObjectResult Answer(object value) => Ok(JsonSerializer.SerializeToElement(value, Json));
+}

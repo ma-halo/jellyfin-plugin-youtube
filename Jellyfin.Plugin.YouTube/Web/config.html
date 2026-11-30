@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>YouTube</title></head>
+<body>
+<div id="youTubeConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-controller="__plugin/youtubeconfig.js">
+    <!-- No template strings: Jellyfin translates every dollar-brace in a plugin page as a text key -->
+    <style>
+        #youTubeConfigPage {
+            --yt-accent: var(--jf-palette-primary-main, #00a4dc);
+            --yt-surface: rgba(255, 255, 255, .035);
+            --yt-surface-2: rgba(255, 255, 255, .07);
+            --yt-border: rgba(255, 255, 255, .09);
+            --yt-muted: rgba(255, 255, 255, .6);
+        }
+        #youTubeConfigPage .yt-shell { max-width: 76em; padding-bottom: 6em; }
+        #youTubeConfigPage .youTubeForm { max-width: none; }  /* Jellyfin keeps forms narrow */
+        #youTubeConfigPage .yt-header { position: sticky; top: 3.2em; z-index: 5; padding: .6em 0 .8em; margin-bottom: 1.2em; background: var(--jf-palette-background-default, #101010); border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-header::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 3.4em; background: inherit; }  /* nothing scrolls past above it */
+        #youTubeConfigPage .yt-title { display: flex; align-items: center; gap: .6em; margin: 0 0 .7em; }
+        #youTubeConfigPage .yt-title h2 { margin: 0; }
+        #youTubeConfigPage .yt-title .material-icons { color: var(--yt-accent); font-size: 2em; }
+        #youTubeConfigPage .yt-tabs { display: flex; gap: .55em; overflow-x: auto; scrollbar-width: none; }
+        #youTubeConfigPage .yt-tab { display: inline-flex; align-items: center; gap: .45em; padding: .65em 1.15em; border: 1px solid var(--yt-border); border-radius: 2em; background: var(--yt-surface); color: inherit; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+        #youTubeConfigPage .yt-tab .material-icons { font-size: 1.2em; }
+        #youTubeConfigPage .yt-tab:hover { background: var(--yt-surface-2); }
+        #youTubeConfigPage .yt-tab[aria-selected="true"] { background: var(--yt-accent); border-color: var(--yt-accent); color: #fff; box-shadow: 0 .25em .9em rgba(0, 164, 220, .35); }
+        #youTubeConfigPage .yt-panel { display: none; }
+        #youTubeConfigPage .yt-panel.is-active { display: block; }
+        #youTubeConfigPage .yt-banner { display: flex; gap: .9em; align-items: flex-start; padding: .9em 1.1em; margin-bottom: 1.2em; border-left: .28em solid var(--yt-accent); border-radius: .4em; background: rgba(0, 164, 220, .09); line-height: 1.5; }
+        #youTubeConfigPage .yt-banner .material-icons { color: var(--yt-accent); }
+        #youTubeConfigPage .yt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(23em, 1fr)); gap: 1.1em; align-items: start; }
+        #youTubeConfigPage .yt-card { border: 1px solid var(--yt-border); border-radius: .75em; background: var(--yt-surface); overflow: hidden; }
+        #youTubeConfigPage .yt-card.is-wide { grid-column: 1 / -1; }
+        #youTubeConfigPage .yt-card > h3 { display: flex; align-items: center; gap: .55em; margin: 0; padding: .8em 1.1em; font-size: 1.05em; background: linear-gradient(to left, rgba(0, 164, 220, .18), rgba(255, 255, 255, .02)); border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-card > h3 .material-icons { color: var(--yt-accent); font-size: 1.25em; }
+        #youTubeConfigPage .yt-body { padding: .4em 1.1em 1em; }
+        #youTubeConfigPage .yt-row { display: flex; gap: 1em; align-items: center; justify-content: space-between; padding: .75em 0; border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-row:last-child { border-bottom: 0; }
+        #youTubeConfigPage .yt-label { flex: 1; min-width: 0; }
+        #youTubeConfigPage .yt-label b { display: block; font-weight: 600; }
+        #youTubeConfigPage .yt-label span { display: block; margin-top: .2em; font-size: .85em; line-height: 1.45; color: var(--yt-muted); }
+        #youTubeConfigPage input[type="text"], #youTubeConfigPage input[type="password"], #youTubeConfigPage input[type="number"], #youTubeConfigPage select { box-sizing: border-box; padding: .55em .7em; border: 1px solid var(--yt-border); border-radius: .45em; background: #1c1c1e; color: inherit; font: inherit; }
+        #youTubeConfigPage input:focus, #youTubeConfigPage select:focus { outline: 2px solid var(--yt-accent); outline-offset: 1px; }
+        #youTubeConfigPage input[type="number"] { width: 7em; }
+        #youTubeConfigPage select { min-width: 11em; }
+        #youTubeConfigPage .yt-field { width: 17em; max-width: 100%; }
+        #youTubeConfigPage .yt-switch { position: relative; display: inline-block; flex: none; width: 2.9em; height: 1.6em; }
+        #youTubeConfigPage .yt-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+        #youTubeConfigPage .yt-switch i { position: absolute; inset: 0; border-radius: 1em; background: rgba(255, 255, 255, .18); transition: background .15s; }
+        #youTubeConfigPage .yt-switch i::after { content: ""; position: absolute; top: .2em; left: .2em; width: 1.2em; height: 1.2em; border-radius: 50%; background: #fff; transition: transform .15s; }
+        #youTubeConfigPage .yt-switch input:checked + i { background: var(--yt-accent); }
+        #youTubeConfigPage .yt-switch input:checked + i::after { transform: translateX(1.3em); }
+        #youTubeConfigPage .yt-switch input:focus-visible + i { outline: 2px solid var(--yt-accent); outline-offset: 2px; }
+        #youTubeConfigPage .yt-btn { display: inline-flex; align-items: center; gap: .4em; padding: .55em 1.1em; border: 1px solid var(--yt-border); border-radius: .5em; background: var(--yt-surface-2); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+        #youTubeConfigPage a.yt-btn { text-decoration: none; white-space: nowrap; }
+        #youTubeConfigPage .yt-btn:hover { filter: brightness(1.2); }
+        #youTubeConfigPage .yt-btn:disabled { opacity: .5; cursor: default; }
+        #youTubeConfigPage .yt-btn.is-primary { background: var(--yt-accent); border-color: var(--yt-accent); color: #fff; }
+        #youTubeConfigPage .yt-btn.is-danger { background: rgba(220, 60, 60, .16); border-color: rgba(220, 60, 60, .45); }
+        #youTubeConfigPage .yt-btn .material-icons { font-size: 1.15em; }
+        #youTubeConfigPage .yt-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(14em, 1fr)); gap: 1.1em; margin-bottom: 1.1em; }
+        #youTubeConfigPage .yt-stat { padding: 1em 1.1em; border: 1px solid var(--yt-border); border-radius: .75em; background: var(--yt-surface); }
+        #youTubeConfigPage .yt-stat span { font-size: .82em; color: var(--yt-muted); text-transform: uppercase; letter-spacing: .05em; }
+        #youTubeConfigPage .yt-stat b { display: block; margin-top: .3em; font-size: 1.35em; overflow-wrap: anywhere; }
+        #youTubeConfigPage .yt-stat small { display: block; margin-top: .25em; color: var(--yt-muted); }
+        #youTubeConfigPage .yt-scroll { overflow-x: auto; }
+        #youTubeConfigPage table { width: 100%; border-collapse: collapse; }
+        #youTubeConfigPage th { padding: .8em 1.1em; text-align: left; font-size: .78em; text-transform: uppercase; letter-spacing: .06em; color: var(--yt-muted); background: var(--yt-surface-2); }
+        #youTubeConfigPage td { padding: .75em 1.1em; border-top: 1px solid var(--yt-border); vertical-align: middle; }
+        #youTubeConfigPage tbody tr:hover { background: var(--yt-surface); }
+        #youTubeConfigPage td.is-end { text-align: right; white-space: nowrap; }
+        #youTubeConfigPage .yt-user { display: flex; align-items: center; gap: .7em; font-weight: 600; }
+        #youTubeConfigPage .yt-avatar { display: inline-flex; align-items: center; justify-content: center; width: 2.2em; height: 2.2em; border-radius: 50%; background: rgba(0, 164, 220, .28); text-transform: uppercase; flex: none; }
+        #youTubeConfigPage .yt-badge { display: inline-block; padding: .18em .7em; border-radius: 1em; font-size: .8em; font-weight: 600; background: var(--yt-surface-2); white-space: nowrap; }
+        #youTubeConfigPage .yt-badge.is-on { background: rgba(60, 180, 110, .2); color: #7fe0a8; }
+        #youTubeConfigPage .yt-badge.is-off { background: rgba(220, 60, 60, .2); color: #ff9d9d; }
+        #youTubeConfigPage .yt-badge.is-own { background: rgba(0, 164, 220, .22); color: #8fdcf5; }
+        #youTubeConfigPage .yt-empty { padding: 1.2em 1.1em; color: var(--yt-muted); }
+        #youTubeConfigPage .yt-bar { height: .45em; margin-top: .45em; border-radius: 1em; background: var(--yt-surface-2); overflow: hidden; }
+        #youTubeConfigPage .yt-bar i { display: block; height: 100%; background: var(--yt-accent); }
+        #youTubeConfigPage .yt-dock { position: fixed; left: 50%; bottom: 1.4em; transform: translateX(-50%); z-index: 6; display: none; align-items: center; gap: 1em; padding: .55em .7em; border: 1px solid var(--yt-border); border-radius: 3em; background: rgba(24, 24, 26, .95); box-shadow: 0 .5em 2em rgba(0, 0, 0, .55); white-space: nowrap; }
+        #youTubeConfigPage .yt-dock.is-shown { display: flex; }
+        #youTubeConfigPage .yt-dock .yt-btn { border-radius: 2em; padding: .7em 1.8em; }
+        #youTubeConfigPage .yt-unsaved { display: none; padding-left: .8em; font-size: .88em; color: #ffcf6b; }
+        #youTubeConfigPage .yt-dock.is-dirty .yt-unsaved { display: inline; }
+        #youTubeConfigPage .yt-modal { position: fixed; inset: 0; z-index: 1300; display: none; align-items: flex-start; justify-content: center; padding: 4vh 3vw; overflow: auto; background: rgba(0, 0, 0, .72); }
+        #youTubeConfigPage .yt-modal.is-open { display: flex; }
+        #youTubeConfigPage .yt-dialog { width: min(46em, 100%); border: 1px solid var(--yt-border); border-radius: .9em; background: #19191b; box-shadow: 0 1em 4em rgba(0, 0, 0, .6); }
+        #youTubeConfigPage .yt-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: .9em 1.2em; border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-dialog > header h3 { margin: 0; }
+        #youTubeConfigPage .yt-dialog .yt-content { display: grid; gap: 1em; padding: 1.2em; }
+        #youTubeConfigPage .yt-note { min-height: 1.2em; margin: 0; color: #ffcf6b; }
+        #youTubeConfigPage .yt-creator { display: flex; align-items: center; gap: .8em; padding: .55em 0; border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-creator img { width: 2.2em; height: 2.2em; border-radius: 50%; }
+        #youTubeConfigPage .yt-add { display: flex; gap: .6em; padding-top: .8em; }
+        #youTubeConfigPage .yt-add input { flex: 1; min-width: 0; }
+        #youTubeConfigPage .yt-card > h3 .yt-spacer { flex: 1; }
+        #youTubeConfigPage .yt-card > h3 .yt-btn .material-icons { color: inherit; }
+        #youTubeConfigPage .yt-actions { display: flex; gap: .4em; justify-content: flex-end; }
+        #youTubeConfigPage .ytEditorNote:empty { display: none; }
+        #youTubeConfigPage .yt-actions .yt-btn { padding: .4em .7em; font-size: .9em; }
+        #youTubeConfigPage td small { display: block; margin-top: .3em; max-width: 28em; line-height: 1.4; color: var(--yt-muted); white-space: normal; }
+        #youTubeConfigPage .yt-badge.is-rest { background: rgba(255, 190, 60, .2); color: #ffcf6b; }
+        #youTubeConfigPage .yt-warning { border-left-color: #e0574f; background: rgba(220, 60, 60, .12); }
+        #youTubeConfigPage .yt-warning .material-icons { color: #ff9d9d; }
+        #youTubeConfigPage .yt-banner[hidden] { display: none; }
+        #youTubeConfigPage textarea { box-sizing: border-box; width: 100%; min-height: 11em; padding: .7em; border: 1px solid var(--yt-border); border-radius: .45em; background: #1c1c1e; color: inherit; font: .85em monospace; white-space: pre; }
+        #youTubeConfigPage .yt-stack { display: grid; gap: .35em; padding: .7em 0; border-bottom: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-stack > b { font-weight: 600; }
+        #youTubeConfigPage .yt-stack > span { font-size: .85em; line-height: 1.45; color: var(--yt-muted); }
+        #youTubeConfigPage .yt-card > h3 small { font-size: .82em; font-weight: 400; color: var(--yt-muted); }
+        #youTubeConfigPage .yt-filters { display: flex; flex-wrap: wrap; gap: .6em; padding: .8em 1.1em; }
+        #youTubeConfigPage .yt-filters input { flex: 1; min-width: 14em; }
+        #youTubeConfigPage .ytVideoNote { padding: 0 1.3em; }
+        #youTubeConfigPage .ytVideoNote:empty { display: none; }
+        #youTubeConfigPage .yt-video { display: flex; gap: .8em; align-items: center; min-width: 20em; }
+        #youTubeConfigPage .yt-video img, #youTubeConfigPage .yt-video .yt-thumb { flex: none; width: 7em; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .35em; background: var(--yt-surface-2); }
+        #youTubeConfigPage .yt-badges { display: flex; flex-wrap: wrap; gap: .3em; max-width: 16em; }
+        #youTubeConfigPage .yt-state { min-width: 12em; }
+        #youTubeConfigPage .yt-state .yt-btn { margin-top: .5em; padding: .4em .8em; font-size: .9em; }
+        #youTubeConfigPage .yt-state .yt-btn:first-child { margin-top: 0; }
+        #youTubeConfigPage .yt-pager { display: flex; align-items: center; justify-content: flex-end; gap: .9em; padding: .7em 1.1em; border-top: 1px solid var(--yt-border); }
+        #youTubeConfigPage .yt-broken { margin-bottom: 1.2em; border-color: rgba(220, 60, 60, .55); }
+        #youTubeConfigPage .yt-broken[hidden] { display: none; }
+        #youTubeConfigPage .yt-broken > h3 { background: rgba(220, 60, 60, .14); }
+        #youTubeConfigPage .yt-broken > h3 .material-icons { color: #ff9d9d; }
+        #youTubeConfigPage .yt-broken .ytDamagedNote:empty { display: none; }
+        #youTubeConfigPage .yt-broken code { font-size: .85em; overflow-wrap: anywhere; }
+        @media (max-width: 40em) {
+            #youTubeConfigPage .yt-grid { grid-template-columns: 1fr; }
+            #youTubeConfigPage .yt-row { flex-wrap: wrap; }
+            #youTubeConfigPage .yt-video { min-width: 13em; }
+            #youTubeConfigPage .yt-video img, #youTubeConfigPage .yt-video .yt-thumb { width: 4.5em; }
+            #youTubeConfigPage .yt-filters select { flex: 1; }
+        }
+    </style>
+    <div data-role="content">
+        <div class="content-primary yt-shell">
+            <div class="yt-header">
+                <div class="yt-title"><span class="material-icons" aria-hidden="true">smart_display</span><h2>YouTube</h2></div>
+                <div class="yt-tabs" role="tablist">
+                    <button type="button" class="yt-tab" role="tab" data-tab="overview" aria-selected="true"><span class="material-icons" aria-hidden="true">dashboard</span>Overview</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="videos" aria-selected="false"><span class="material-icons" aria-hidden="true">video_library</span>Videos</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="playback" aria-selected="false"><span class="material-icons" aria-hidden="true">play_circle</span>Playback</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="downloads" aria-selected="false"><span class="material-icons" aria-hidden="true">download</span>Downloads</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="network" aria-selected="false"><span class="material-icons" aria-hidden="true">vpn_key</span>Connection</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="library" aria-selected="false"><span class="material-icons" aria-hidden="true">subscriptions</span>Creators &amp; Search</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="users" aria-selected="false"><span class="material-icons" aria-hidden="true">group</span>Users</button>
+                    <button type="button" class="yt-tab" role="tab" data-tab="backup" aria-selected="false"><span class="material-icons" aria-hidden="true">archive</span>Backup</button>
+                </div>
+            </div>
+
+            <div class="yt-card yt-broken ytDamaged" hidden>
+                <h3><span class="material-icons" aria-hidden="true">broken_image</span>Damaged files</h3>
+                <div class="yt-body">
+                    <p>These files cannot be read. The plugin leaves them as they are and works without them. <b>Restore</b> puts
+                        back the spare copy, where there is one. <b>Delete</b> starts the file afresh: what it held is then gone.</p>
+                    <p class="yt-note ytDamagedNote" role="status"></p>
+                    <div class="ytDamagedList"></div>
+                </div>
+            </div>
+
+            <form class="youTubeForm" novalidate>
+                <section class="yt-panel is-active" data-panel="overview">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
+                        <div>Users follow creators and search under their own settings → <b>YouTube</b> (needs the File
+                            Transformation plugin). To keep users apart, the plugin adds tags starting with
+                            <code>ytowner</code> to each user's blocked tags: leave those in place.</div></div>
+                    <div class="yt-stats">
+                        <div class="yt-stat"><span>yt-dlp</span><b data-stat="ytdlp">…</b><small data-stat="ytdlp-where"></small></div>
+                        <div class="yt-stat"><span>Deno</span><b data-stat="deno">…</b><small data-stat="deno-where"></small></div>
+                        <div class="yt-stat"><span>Creators followed</span><b data-stat="creators">…</b><small data-stat="followers"></small></div>
+                        <div class="yt-stat"><span>Downloads</span><b data-stat="downloads">…</b><small data-stat="running"></small></div>
+                        <div class="yt-stat"><span>Connection</span><b data-stat="network">…</b><small data-stat="network-state"></small></div>
+                    </div>
+                    <div class="yt-banner yt-warning ytBlocked" hidden><span class="material-icons" aria-hidden="true">block</span>
+                        <div>No proxy can be used, so nothing is requested from YouTube. Fix one on the <b>Connection</b> tab, or remove them all to connect directly.</div></div>
+                    <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">build</span>Tools</h3>
+                            <div class="yt-body">
+                                <div class="yt-row">
+                                    <div class="yt-label"><b>Install or update yt-dlp</b>
+                                        <span>Downloads yt-dlp and Deno (which yt-dlp needs for YouTube) from their official GitHub
+                                            releases, checked against the published checksums. They are then renewed daily
+                                            (Scheduled Tasks → Update yt-dlp). YouTube may ask a server in a data centre to prove it
+                                            is not a bot: add cookies, or a proxy, on the <b>Connection</b> tab if so.</span></div>
+                                    <button type="button" class="yt-btn is-primary ytInstall"><span class="material-icons" aria-hidden="true">download</span>Install / update</button>
+                                </div>
+                                <p class="yt-note ytTools"></p>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">bug_report</span>Troubleshooting</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Debug logging</b><span>Writes every search, question to yt-dlp and
+                                    YouTube, check and playback decision to <code>YouTube_&lt;date&gt;.log</code> among Jellyfin's logs. The
+                                    file shows what users search for and play; keys, sign-ins and signed addresses are masked. Switch it
+                                    off when you are done. Jellyfin removes old log files itself.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytDebug" data-setting="DebugLogging"><i></i></span></label>
+                                <div class="yt-row">
+                                    <div class="yt-label"><b>Today's debug log</b><span class="ytLogName">Nothing written today.</span></div>
+                                    <a class="yt-btn ytOpenLog" href="#/dashboard/logs"><span class="material-icons" aria-hidden="true">article</span>Open logs</a>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide ytProblemsCard" hidden>
+                            <h3><span class="material-icons" aria-hidden="true">warning_amber</span>Creators that could not be read</h3>
+                            <div class="yt-body ytProblems"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="videos">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
+                        <div>Every video listed for somebody: from the creators they follow and from their searches. <b>Media info</b>
+                            is judged by the server's settings, so a user with their own may get another answer. A video downloaded here
+                            is removed like any download when nobody watches it for the days set on the <b>Downloads</b> tab.</div></div>
+                    <div class="yt-card">
+                        <h3><span class="material-icons" aria-hidden="true">video_library</span>Videos<span class="yt-spacer"></span><small class="ytVideoCounts"></small></h3>
+                        <div class="yt-filters">
+                            <input type="text" class="ytVideoSearch" placeholder="Search title or creator" aria-label="Search title or creator" autocomplete="off">
+                            <select class="ytVideoUser" aria-label="User"><option value="">All users</option></select>
+                            <select class="ytVideoDownload" aria-label="Download state">
+                                <option value="">Any download state</option><option value="downloaded">Downloaded</option>
+                                <option value="downloading">Downloading</option><option value="none">Not downloaded</option><option value="failed">Download failed</option>
+                            </select>
+                            <select class="ytVideoCheck" aria-label="Media info">
+                                <option value="">Any media info</option><option value="checked">Checked</option>
+                                <option value="unchecked">Not checked yet</option><option value="problem">Check failed</option>
+                            </select>
+                        </div>
+                        <p class="yt-note ytVideoNote" role="status"></p>
+                        <div class="yt-scroll ytVideoList"><div class="yt-empty">Loading…</div></div>
+                        <div class="yt-pager">
+                            <button type="button" class="yt-btn ytVideoBack"><span class="material-icons" aria-hidden="true">chevron_left</span>Previous</button>
+                            <span class="ytVideoPage"></span>
+                            <button type="button" class="yt-btn ytVideoNext">Next<span class="material-icons" aria-hidden="true">chevron_right</span></button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="playback">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
+                        <div>Each time a recording is played it is checked: it is <b>streamed</b> when YouTube has it as a file in
+                            a format ticked below, at the preferred quality or the best it has. Otherwise it is
+                            <b>downloaded first</b>, with a progress bar in the web player. Live streams are always streamed.</div></div>
+                    <div class="yt-grid">
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">high_quality</span>Quality</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Preferred minimum quality</b><span>A recording that cannot be streamed at least this good is downloaded.</span></span>
+                                    <select id="ytMinQuality" data-setting="PreferredMinHeight" data-number>
+                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
+                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
+                                    </select></label>
+                                <label class="yt-row"><span class="yt-label"><b>Largest picture</b><span>Nothing larger is asked for (when YouTube has something smaller), unless the minimum above is larger.</span></span>
+                                    <select id="ytMaxHeight" data-setting="MaxHeight" data-number>
+                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
+                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
+                                    </select></label>
+                                <p class="yt-note ytQualityNote"></p>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">movie_filter</span>Plays without transcoding</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>H.264</b><span>Plays on practically everything. YouTube has it up to 1080p.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytCodecH264" data-setting="CodecH264"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>VP9</b><span>Goes up to 8K. YouTube's VP9 files cannot be streamed as they are, so these are downloaded.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytCodecVp9" data-setting="CodecVp9"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>AV1</b><span>Goes up to 8K and can be streamed. Needs newer players.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytCodecAv1" data-setting="CodecAv1"><i></i></span></label>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">stream</span>Streaming</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Play recordings without repackaging</b><span>Streamed recordings are offered as one MP4 file that players take as it is (Firefox is always repackaged). Off: HLS, which Jellyfin repackages and which stalls on some videos; nothing is then downloaded unless downloading is preferred.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytDirectPlay" data-setting="DirectPlay"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Subtitle languages</b><span>The video's own subtitles are always offered. These codes (like <code>en, de</code>) are added, translated by YouTube.</span></span>
+                                    <input type="text" id="ytSubtitles" data-setting="SubtitleLanguages" autocomplete="off"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Seconds fetched at once</b><span>After a start or a seek, when Jellyfin repackages or transcodes a stream.</span></span>
+                                    <input type="number" id="ytReadAheadSeconds" data-setting="ReadAheadSeconds" min="20" max="600"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Fetch speed after that</b><span>Times playback speed.</span></span>
+                                    <input type="number" id="ytReadAheadSpeed" data-setting="ReadAheadSpeed" min="1" max="20" step="0.1"></label>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">fact_check</span>Checking in advance</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Check videos before anyone plays them</b><span>Finds out, once for each recording in a followed creator's folder, whether it can be streamed or needs downloading. The answer is shown under “Media Info” in the video's menu. It is still decided again at play time.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytCheckVideos" data-setting="CheckVideos"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Seconds between checks</b><span>Each check asks YouTube with your proxies and cookies. Checking too fast can make YouTube refuse them; when it asks whether this is a bot, checking rests for half an hour.</span></span>
+                                    <input type="number" id="ytCheckSeconds" data-setting="CheckIntervalSeconds" min="5" max="3600"></label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="downloads">
+                    <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">tune</span>Downloading</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Allow downloading</b><span>Off: recordings are only streamed, even when that needs transcoding. Videos already downloaded still play.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytAllowDownloads" data-setting="AllowDownloads"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Prefer downloading over streaming</b><span>Every recording is downloaded before it plays. A user's own setting wins over this one.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytPreferDownload" data-setting="PreferDownload"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Delete downloaded videos after (days)</b><span>Counted from when somebody last watched them. 0 keeps them for ever.</span></span>
+                                    <input type="number" id="ytKeepDays" data-setting="DownloadKeepDays" min="0" max="3650"></label>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">video_library</span>Downloaded videos</h3>
+                            <div class="yt-scroll ytDownloads"><div class="yt-empty">Loading…</div></div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="network">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
+                        <div>Everyone's requests to YouTube go through the first proxy in the list that works, signed in with the first
+                            cookies that work; when one fails, the next is used. One that cannot be used is marked <b>failed</b> and
+                            left out until you change it or a test passes. Changes here take effect at once.</div></div>
+                    <div class="yt-banner yt-warning ytBlocked" hidden><span class="material-icons" aria-hidden="true">block</span>
+                        <div>No proxy can be used (failed, switched off or damaged), so nothing is requested from YouTube: your server's own
+                            address is never used instead. Fix one, or remove them all to connect directly.</div></div>
+                    <p class="yt-note ytNetworkNote" role="status"></p>
+                    <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">lan</span>Proxies<span class="yt-spacer"></span>
+                                <button type="button" class="yt-btn is-primary ytAddProxy"><span class="material-icons" aria-hidden="true">add</span>Add proxy</button></h3>
+                            <div class="yt-scroll ytProxies"><div class="yt-empty">Loading…</div></div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">cookie</span>Cookies<span class="yt-spacer"></span>
+                                <button type="button" class="yt-btn is-primary ytAddCookies"><span class="material-icons" aria-hidden="true">add</span>Add cookies</button></h3>
+                            <div class="yt-scroll ytCookies"><div class="yt-empty">Loading…</div></div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="library">
+                    <div class="yt-grid">
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">search</span>Search</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Let users search YouTube</b><span>Searches starting with <code>yt</code> in Jellyfin's search box, and a search box on each user's YouTube page. Results have no age ratings, so parental rating limits do not apply to them.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytSearch" data-setting="EnableSearch"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Results per search</b></span>
+                                    <input type="number" id="ytSearchResults" data-setting="SearchResults" min="1" max="50"></label>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">subscriptions</span>Creators</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Videos listed per creator</b></span>
+                                    <input type="number" id="ytVideos" data-setting="VideosPerCreator" min="1" max="200"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Creators per user (at most)</b></span>
+                                    <input type="number" id="ytCreators" data-setting="MaxCreatorsPerUser" min="1" max="500"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Minutes between checks for live streams</b></span>
+                                    <input type="number" id="ytLive" data-setting="LiveCheckMinutes" min="2"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Minutes between checks for new videos</b></span>
+                                    <input type="number" id="ytVideoCheck" data-setting="VideoCheckMinutes" min="10"></label>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">account_circle</span>Google sign-in (optional)</h3>
+                            <div class="yt-body">
+                                <p>Lets each user choose creators from their own subscriptions. In Google Cloud, enable the YouTube Data
+                                    API v3 and create an OAuth client of the type <b>TVs and Limited Input devices</b>. No redirect
+                                    address is needed.</p>
+                                <label class="yt-row"><span class="yt-label"><b>Client ID</b></span>
+                                    <input type="text" class="yt-field" id="ytClientId" data-setting="GoogleClientId" autocomplete="off"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Client secret</b></span>
+                                    <input type="password" class="yt-field" id="ytClientSecret" data-setting="GoogleClientSecret" autocomplete="off"></label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="users">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
+                        <div>Changes made here take effect at once; there is nothing to save afterwards.</div></div>
+                    <div class="yt-card">
+                        <h3><span class="material-icons" aria-hidden="true">group</span>Users</h3>
+                        <div class="yt-scroll ytUsers"><div class="yt-empty">Loading…</div></div>
+                    </div>
+                </section>
+
+                <section class="yt-panel" data-panel="backup">
+                    <div class="yt-banner"><span class="material-icons" aria-hidden="true">warning</span>
+                        <div>This backup includes unencrypted secrets (Google client secret, users' Google refresh tokens, proxy passwords and cookie sets). Keep the file private.</div></div>
+                    <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">checklist</span>Parts</h3>
+                            <div class="yt-body">
+                                <div class="yt-row">
+                                    <div class="yt-label"><b>Choose what to export or import</b><span class="ytBackupSummary">Loading…</span></div>
+                                    <div class="yt-actions">
+                                        <button type="button" class="yt-btn ytBackupRefresh"><span class="material-icons" aria-hidden="true">refresh</span>Refresh</button>
+                                        <button type="button" class="yt-btn ytBackupAll"><span class="material-icons" aria-hidden="true">done_all</span>All</button>
+                                        <button type="button" class="yt-btn ytBackupNone"><span class="material-icons" aria-hidden="true">remove_done</span>None</button>
+                                    </div>
+                                </div>
+                                <p class="yt-note ytBackupNote" role="status"></p>
+                                <div class="ytBackupParts"><div class="yt-empty">Loading…</div></div>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">upload_file</span>Export</h3>
+                            <div class="yt-body">
+                                <p>Exports the selected parts as one JSON file.</p>
+                                <button type="button" class="yt-btn is-primary ytBackupExport"><span class="material-icons" aria-hidden="true">download</span>Download backup</button>
+                            </div>
+                        </div>
+                        <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">download_for_offline</span>Import</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Backup file</b></span>
+                                    <input type="file" class="yt-field ytBackupFile" accept=".json,application/json,text/json"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Existing entries</b><span><b>Keep</b> adds only what is missing. <b>Replace</b> updates matching entries from the file.</span></span>
+                                    <select class="ytBackupExisting"><option value="keep">Keep existing values</option><option value="replace">Replace existing values</option></select></label>
+                                <div class="yt-add">
+                                    <button type="button" class="yt-btn ytBackupReview"><span class="material-icons" aria-hidden="true">preview</span>Review import</button>
+                                    <button type="button" class="yt-btn is-primary ytBackupImport"><span class="material-icons" aria-hidden="true">file_download_done</span>Import now</button>
+                                </div>
+                                <p class="yt-note ytBackupImportNote" role="status"></p>
+                                <div class="ytBackupOutcome"></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="yt-dock">
+                    <span class="yt-unsaved">Unsaved changes</span>
+                    <button type="submit" class="yt-btn is-primary ytSaveSettings"><span class="material-icons" aria-hidden="true">save</span>Save Settings</button>
+                </div>
+            </form>
+
+            <div class="yt-modal ytEditor">
+                <div class="yt-dialog" role="dialog" aria-modal="true" aria-labelledby="ytEditorTitle">
+                    <header>
+                        <h3 id="ytEditorTitle"></h3>
+                        <button type="button" class="yt-btn ytEditorClose"><span class="material-icons" aria-hidden="true">close</span>Close</button>
+                    </header>
+                    <div class="yt-content">
+                        <p class="yt-note ytEditorNote" role="status"></p>
+                        <div class="ytEditorBody"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
