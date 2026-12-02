@@ -181,7 +181,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             return new DamagedFiles(
                 s.GetRequiredService<PluginFolder>(), s.GetRequiredService<UserStore>(), s.GetRequiredService<SearchStore>(),
                 s.GetRequiredService<ProxyStore>(), s.GetRequiredService<CookieStore>(), s.GetRequiredService<DownloadStore>(),
-                () => Plugin.Instance, sync.Wake);
+                () => Plugin.Instance, sync.Wake, s.GetRequiredService<HistoryStore>());
         });
         serviceCollection.AddSingleton(s =>
         {
@@ -205,7 +205,17 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<UserStore>();
         serviceCollection.AddSingleton<CreatorFeeds>();
         serviceCollection.AddSingleton<SearchStore>();
-        serviceCollection.AddSingleton<ISearchShelf, JellyfinSearchShelf>();
+        serviceCollection.AddSingleton<JellyfinSearchShelf>();
+        serviceCollection.AddSingleton<ISearchShelf>(s => s.GetRequiredService<JellyfinSearchShelf>());
+        serviceCollection.AddSingleton<IFolderShelf>(s => s.GetRequiredService<JellyfinSearchShelf>());
+        serviceCollection.AddSingleton<HistoryStore>();
+        serviceCollection.AddSingleton(s => new History(
+            s.GetRequiredService<HistoryStore>(), s.GetRequiredService<VideoCatalog>(), s.GetRequiredService<UserStore>(),
+            s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<SearchStore>(), s.GetRequiredService<DownloadStore>(),
+            () => Math.Clamp(Settings.VideosPerCreator, 1, 200)));
+        serviceCollection.AddSingleton<IPlayLog>(s => s.GetRequiredService<History>());
+        serviceCollection.AddSingleton<FolderViews>();
+        serviceCollection.AddSingleton<SortDefaults>();
         // YouTubeSearchProvider is not registered here: Jellyfin finds search providers by itself
         serviceCollection.AddSingleton(s => new SearchService(
             s.GetRequiredService<SearchStore>(), s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(),
@@ -257,7 +267,8 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 s.GetRequiredService<Func<Guid, PlayPreferences>>(), s.GetRequiredService<ILogger<PlayPreparer>>(),
                 (video, resolved, streamed) => checks.Learn(video, resolved,
                     streamed ? new FileTest(Codecs.Family(resolved.Video.Codec) ?? string.Empty, resolved.Quality ?? 0, true, null) : null,
-                    DateTimeOffset.UtcNow));
+                    DateTimeOffset.UtcNow),
+                s.GetRequiredService<History>().Downloaded);
         });
         serviceCollection.AddSingleton<Func<CheckSettings>>(() => new CheckSettings(
             Settings.CheckVideos, TimeSpan.FromSeconds(Math.Clamp(Settings.CheckIntervalSeconds, 5, 3600)), Math.Clamp(Settings.VideosPerCreator, 1, 200)));
@@ -268,7 +279,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<SearchStore>(), s.GetRequiredService<CheckStore>(),
                 s.GetRequiredService<DownloadStore>(), s.GetRequiredService<Downloader>(),
                 () => preferences(Guid.Empty),   // nobody's own settings: the server's
-                s.GetRequiredService<Func<CheckSettings>>());
+                s.GetRequiredService<Func<CheckSettings>>(), s.GetRequiredService<HistoryStore>());
         });
         serviceCollection.AddSingleton(s =>
         {
@@ -297,6 +308,8 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             options.Filters.Add<ItemAccessFilter>();
             options.Filters.Add<PlaybackFilter>();
             options.Filters.Add<MediaInfoFilter>();
+            options.Filters.Add<FolderFilter>();
+            options.Filters.Add<FolderTypeFilter>();
         });
         serviceCollection.AddSingleton<IChannel, YouTubeChannel>();
         serviceCollection.AddSingleton<SyncService>();

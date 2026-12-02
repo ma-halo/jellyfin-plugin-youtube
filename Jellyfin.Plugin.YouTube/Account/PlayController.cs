@@ -32,7 +32,7 @@ public sealed class PlayController(
     {
         if (Own(itemId) is not { } own) return State("other");
         DebugLog.Write("play", $"{own.Video.Id}: the web player asks to have it ready before it plays");
-        return Answer(own.Video, preparer.Start(own.User, own.Video, again: true));
+        return Answer(own.Video, preparer.Start(own.User, own.Video, again: true, kind: own.Kind));
     }
 
     [HttpGet("{itemId:guid}")]
@@ -77,13 +77,13 @@ public sealed class PlayController(
     }
 
     /// <summary>The caller's recording behind an item; null for everything else.</summary>
-    private (Guid User, Video Video)? Own(Guid itemId)
+    private (Guid User, Video Video, ItemKind Kind)? Own(Guid itemId)
     {
         if (!Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var user) || user == Guid.Empty) return null;
         var external = library.GetItemById(itemId)?.ExternalId;
         // without the secret an item cannot be checked: the player goes on without the progress bar
         if (!salt.Known || ItemId.Parse(external) is not { IsVideo: true } id || id.Owner != user || external != id.External(salt.For(user))) return null;
-        return catalog.Find(id) is { IsLive: false } video ? (user, video) : null;
+        return catalog.Find(id) is { IsLive: false } video ? (user, video, id.Kind) : null;
     }
 
     private ActionResult Answer(Video video, Preparation preparation)

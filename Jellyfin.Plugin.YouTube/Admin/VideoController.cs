@@ -3,6 +3,7 @@ using Jellyfin.Data;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.YouTube.Diagnostics;
+using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.Streaming;
@@ -20,7 +21,7 @@ namespace Jellyfin.Plugin.YouTube.Admin;
 [Route("YouTube/admin/videos")]
 public sealed class VideoController(
     VideoIndex index, IUserManager accounts, ISearchShelf shelf, ILibraryManager library, VideoCatalog catalog, ItemSalt salt,
-    Func<Guid, PlayPreferences> preferences) : ControllerBase
+    Func<Guid, PlayPreferences> preferences, History history) : ControllerBase
 {
     private const string SwitchedOff = "downloading is switched off on the Downloads tab";
     private const int PageSize = 50;
@@ -118,7 +119,7 @@ public sealed class VideoController(
         if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
         var state = index.Download(videoId).State;
         DebugLog.Write("admin", $"{videoId}: asked to download it{(state is Downloading.Yes or Downloading.Running ? $": already {(state == Downloading.Yes ? "here" : "under way")}" : string.Empty)}");
-        if (state is Downloading.No or Downloading.Failed) index.Fetch(listed);
+        if (state is Downloading.No or Downloading.Failed) Keep(index.Fetch(listed), ItemKind.Recording, listed.Video);
         return Answer(new { Started = true });
     }
 
@@ -140,15 +141,22 @@ public sealed class VideoController(
         if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
         var state = index.Download(found.Video.Id).State;
         DebugLog.Write("admin", $"{found.Video.Id}: asked on its page to download it{(state is Downloading.Yes or Downloading.Running ? $": already {(state == Downloading.Yes ? "here" : "under way")}" : string.Empty)}");
-        if (state is Downloading.No or Downloading.Failed) index.Fetch(found.Video, preferences(found.Owner));
+        if (state is Downloading.No or Downloading.Failed) Keep(index.Fetch(found.Video, preferences(found.Item.Owner)), found.Item.Kind, found.Video);
         return State(found.Video);
     }
 
-    private (Guid Owner, Video Video)? Recording(Guid itemId)
+    // it goes under the Downloaded folder of the administrator who asked (an API key has none)
+    private void Keep(DownloadJob job, ItemKind kind, Video video)
+    {
+        if (Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var caller) && caller != Guid.Empty)
+            history.Follow(job, new ItemId(kind, caller, video.Id), video);
+    }
+
+    private (ItemId Item, Video Video)? Recording(Guid itemId)
     {
         var external = library.GetItemById(itemId)?.ExternalId;
         if (!salt.Known || ItemId.Parse(external) is not { IsVideo: true } id || external != id.External(salt.For(id.Owner))) return null;
-        return catalog.Find(id) is { IsLive: false } video ? (id.Owner, video) : null;
+        return catalog.Find(id) is { IsLive: false } video ? (id, video) : null;
     }
 
     private OkObjectResult State(Video video)

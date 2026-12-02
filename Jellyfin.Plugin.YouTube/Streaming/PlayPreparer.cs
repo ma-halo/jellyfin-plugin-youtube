@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Youtube;
@@ -39,6 +40,9 @@ public sealed class Preparation
 
     public DownloadJob? Download { get; internal set; }
 
+    /// <summary>The kind of the item being played.</summary>
+    internal ItemKind Kind { get; init; }
+
     public DateTimeOffset? EndedAt { get; internal set; }
 
     internal CancellationTokenSource Stop { get; } = new();
@@ -69,7 +73,8 @@ public sealed class Preparation
 /// </summary>
 public sealed class PlayPreparer(
     IStreams streams, Downloader downloader, DownloadStore downloads, Func<Guid, PlayPreferences> preferences, ILogger<PlayPreparer> logger,
-    Action<string, Resolved, bool>? learned = null)   // what a play found out: the video, YouTube's answer, whether it streamed as one file
+    Action<string, Resolved, bool>? learned = null,   // what a play found out: the video, YouTube's answer, whether it streamed as one file
+    Action<ItemId, Video>? downloaded = null)   // a video that was downloaded because a user wanted to play it
 {
     // the player asks how it went, then Jellyfin asks for the source: both get the one answer
     private static readonly TimeSpan Remembered = TimeSpan.FromSeconds(15);
@@ -79,7 +84,7 @@ public sealed class PlayPreparer(
     /// The preparation under way, or just ended, for this user and video, else a new one. With
     /// <paramref name="again"/> (the user pressed play) one that failed or was given up is not handed out again.
     /// </summary>
-    public Preparation Start(Guid user, Video video, bool again = false)
+    public Preparation Start(Guid user, Video video, bool again = false, ItemKind kind = ItemKind.Recording)
     {
         lock (_preparing)
         {
@@ -94,7 +99,7 @@ public sealed class PlayPreparer(
 
             DebugLog.Write("play", $"{video.Id}: {DebugLog.User(user)} wants to play '{video.Title}'");
 
-            var preparation = _preparing[(user, video.Id)] = new Preparation();
+            var preparation = _preparing[(user, video.Id)] = new Preparation { Kind = kind };
             preparation.Result = RunAsync(user, video, preparation);
             return preparation;
         }
@@ -212,7 +217,9 @@ public sealed class PlayPreparer(
         preparation.Download = job;
         try
         {
-            return new PlayChoice(resolved, null, await job.Result.WaitAsync(cancellationToken).ConfigureAwait(false));
+            var made = await job.Result.WaitAsync(cancellationToken).ConfigureAwait(false);
+            downloaded?.Invoke(new ItemId(preparation.Kind, user, video.Id), video);
+            return new PlayChoice(resolved, null, made);
         }
         catch (OperationCanceledException)
         {

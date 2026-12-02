@@ -12,6 +12,9 @@ public enum ItemKind
     SearchFolder,
     SearchResult,
     FoundResult,
+
+    /// <summary>"Recently watched" and "Downloaded".</summary>
+    LibraryFolder,
 }
 
 /// <summary>
@@ -25,7 +28,10 @@ public sealed record ItemId(ItemKind Kind, Guid Owner, string Key)
     /// <summary>The keys of the search folders: results of the My YouTube page, and of Jellyfin's search box.</summary>
     public const string SavedKey = "saved", FoundKey = "found";
 
-    private static readonly string[] Prefixes = ["ytlf", "ytcf", "ytv", "ytl", "ytsf", "ytsr", "ytfr"];
+    /// <summary>The keys of the history folders.</summary>
+    public const string WatchedKey = "watched", DownloadedKey = "downloaded";
+
+    private static readonly string[] Prefixes = ["ytlf", "ytcf", "ytv", "ytl", "ytsf", "ytsr", "ytfr", "ytmf"];
 
     /// <summary>Something to play, not a folder.</summary>
     public bool IsVideo => Kind is ItemKind.Recording or ItemKind.Live or ItemKind.SearchResult or ItemKind.FoundResult;

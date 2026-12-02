@@ -31,7 +31,12 @@ public sealed class DownloadStore
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
+    private long _revision = DateTimeOffset.UtcNow.ToUnixTimeSeconds();   // starting at the clock: no cache key repeats after a restart
+
     public string Folder => _folder;
+
+    /// <summary>Changes when a download appears or is removed.</summary>
+    public long Revision => Interlocked.Read(ref _revision);
 
     private string Temporary => Path.Combine(_folder, "partial");
 
@@ -99,6 +104,7 @@ public sealed class DownloadStore
             _files.Delete(NoteOf(video));   // a damaged note goes with the file it was about
             PluginFolder.Save(NoteOf(video), video);
             Videos()[(videoId, quality)] = video;
+            Interlocked.Increment(ref _revision);
         }
 
         return video;
@@ -141,6 +147,7 @@ public sealed class DownloadStore
             File.Delete(FileOf(video));
             File.Delete(NoteOf(video));
             Videos().Remove((video.VideoId, video.Quality));
+            Interlocked.Increment(ref _revision);
         }
 
         return videos.Count;

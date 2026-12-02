@@ -3,8 +3,10 @@
 Follow YouTube creators inside Jellyfin. Everything runs on the Jellyfin server with its own copy of yt-dlp: no
 companion service. Proof of concept.
 
-- **Channels → YouTube**, different for each user: a "Live now" folder and one folder per followed creator, plus
-  Jellyfin's own "Latest" row. Nobody else can browse, search or stream them.
+- **Channels → YouTube**, different for each user: a "Live now" folder, one folder per followed creator,
+  **Recently watched** and **Downloaded**, plus Jellyfin's own "Latest" row. Nobody else can browse, search or stream
+  them.
+- **Newest first**: every folder lists the latest release first until the viewer picks another order.
 - **Recordings play like films**: full length, seek anywhere, resume where you left off. Most players take them as they
   are (no repackaging), and only the part being watched is fetched. A video that cannot be streamed that way is
   **downloaded first**, with a progress bar in the web player.
@@ -39,8 +41,9 @@ Lets a user list their subscriptions. It is not used to play anything.
 3. Create an OAuth client of the type **TVs and Limited Input devices**. A "Web application" client is refused.
 4. Enter its ID and secret on the plugin's settings page.
 
-The user presses **Connect Google**, opens google.com/device on any device and types the code shown. No redirect
-address, public name or HTTPS is needed on Jellyfin's side.
+The user presses **Connect Google** and is shown a code, with a button that copies it. A second button opens
+google.com/device — in a new tab in a browser, in the device's own browser from Jellyfin's phone and desktop apps — or
+they open it on any other device, and enter the code. No redirect address, public name or HTTPS is needed on Jellyfin's side.
 
 ## Settings
 
@@ -75,7 +78,7 @@ In `<Jellyfin data>/youtube-plugin`, as JSON files, one for each thing, so that 
 | File | Holds |
 |---|---|
 | `settings/<group>.json` | the server's settings: `playback`, `downloads`, `checks`, `creators`, `search`, `google`, `logging` |
-| `users/<user>/preferences.json`, `creators.json`, `google.json`, `search.json` | one user's settings, followed creators, Google sign-in and search results |
+| `users/<user>/preferences.json`, `creators.json`, `google.json`, `search.json`, `history.json` | one user's settings, followed creators, Google sign-in, search results, and what they watched and downloaded |
 | `proxies/<id>.json`, `cookies/<id>.json` | one proxy; one cookie set, cookies included |
 | `downloads/<video>.<quality>.json` | the note beside each downloaded video |
 | `feeds/`, `checks/` | what can be fetched again: a damaged one is simply made anew |
@@ -90,7 +93,8 @@ the plugin never overwrites it, and takes the cautious side:
 
 - **Proxy:** left out. It still counts as set up, so nothing goes to YouTube without a proxy.
 - **User preferences:** the user cannot search. **Followed creators or search results:** their folders and items stay
-  in Jellyfin, but cannot be played.
+  in Jellyfin, but cannot be played. **History:** "Recently watched" and "Downloaded" stay as they are, and nothing is
+  added to them.
 - **Settings:** that group takes cautious values (search off, downloading and checking off, nothing removed, folders at
   their largest), and changes to it are not saved.
 
@@ -105,6 +109,40 @@ The copies are on the same disk as the files: they guard against a damaged file,
 Files of earlier versions (`proxies.json`, `cookies.json`, one file per user, `search/`, and Jellyfin's XML settings
 file for the plugin) are split into these when the server starts, then removed; one that cannot be read stays and is
 listed. Going back to an earlier version would start it without these settings.
+
+## Folders for every app
+
+Jellyfin calls the YouTube entry a "Channel" and the folders in it "ChannelFolderItem"; some apps (Wholphin on Android
+TV) have no screen for those. The plugin therefore reports them to every app as a plain "Folder", which all apps open.
+
+## Recently watched and Downloaded
+
+Two folders beside the creators', each shown once it has something in it.
+
+| Folder | Holds | A video leaves it |
+|---|---|---|
+| **Recently watched** | the last 50 videos the user played for at least 30 seconds (half of a shorter one) | when 50 others have been watched since |
+| **Downloaded** | videos downloaded **for that user**: because they played one that had to be downloaded first, or pressed a download button (administrators) | when the download is removed (by default after 7 days unwatched) |
+
+- They show the same items as the creator and search folders, so the watch position and favourites are the same
+  everywhere. A video that its creator's list or the search folders no longer hold stays here, and can still be played.
+- A download somebody else made, which the user only played, is not under their Downloaded.
+- "Recently watched" starts with what Jellyfin knows was played before this feature. "Downloaded" starts empty: who
+  asked for earlier downloads was not recorded.
+- Marking a video unplayed does not take it out, and there is no button that empties these folders.
+- The history is not part of the backup export.
+
+## Order of the folders
+
+Every folder (not the list of folders) shows the latest release first. Each app chooses its own order, so:
+
+- **Jellyfin Web** (and the apps that show it) gets "Release date, descending" stored as the user's choice for each
+  folder that has none; the sort menu shows it and any other can be picked. A folder that appeared since the page was
+  loaded is listed by release date too, though its sort menu says "Folders" until the next load.
+- **Other apps** ask for "by name" when nobody chose anything: that is answered by release date. So in those apps
+  "name, A to Z" cannot be had (choosing it in Jellyfin Web does apply to them); every other order works.
+- A creator's list only says "3 weeks ago". Videos with the same rounded date keep the order YouTube lists them in; the
+  exact day is used once a video has been checked.
 
 ## Cookies and proxies
 
@@ -305,7 +343,6 @@ Treat it like credentials.
 - Native apps (Android TV, iOS, Jellyfin Media Player) and Safari are untried. If one has trouble streaming, prefer
   downloading for that user.
 - Which subtitles to show is Jellyfin's per-user setting; the languages offered are one setting for the whole server.
-- Folders list alphabetically until the viewer picks another sort (they sort by YouTube's rounded dates).
 - **Dates.** A listing only says "3 weeks ago". The exact day is learnt when a video is checked or played; until then
   the page shows "about Nov 2026" (the year alone for anything a year old). Videos checked by an earlier version get it
   when next played. Other apps show Jellyfin's year.

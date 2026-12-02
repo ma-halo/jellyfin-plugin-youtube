@@ -30,7 +30,7 @@ public interface IDamagedSettings
 /// </summary>
 public sealed class DamagedFiles(
     PluginFolder folder, UserStore users, SearchStore searches, ProxyStore proxies, CookieStore cookies, DownloadStore downloads,
-    Func<IDamagedSettings?> settings, Action changed)
+    Func<IDamagedSettings?> settings, Action changed, HistoryStore? history = null)
 {
     private static readonly Dictionary<string, string> CautiousWords = new()
     {
@@ -53,6 +53,7 @@ public sealed class DamagedFiles(
         folder.Secret();
         users.All();
         searches.Owners();
+        history?.Owners();
         proxies.All();
         cookies.All();
         downloads.All();
@@ -105,6 +106,7 @@ public sealed class DamagedFiles(
                 "creators" => ("followed creators", "Their creator folders stay, but the videos in them cannot be played, and the list cannot be changed."),
                 "google" => ("Google sign-in", "They count as not connected."),
                 "search" => ("search results", "Their search folders stay, but those results cannot be played, and they cannot search."),
+                "history" => ("watched and downloaded videos", "Their \"Recently watched\" and \"Downloaded\" folders stay as they are, and nothing is added to them."),
                 _ => (stem, "It is not used."),
             };
             return Of("user", $"{Whose(user)} {what}", effect, user);
@@ -157,6 +159,7 @@ public sealed class DamagedFiles(
     {
         users.Reload();
         searches.Touch();
+        history?.Reload();
         proxies.Reload();
         cookies.Reload();
         changed();

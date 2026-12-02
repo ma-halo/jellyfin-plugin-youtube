@@ -4,7 +4,10 @@ using Jellyfin.Plugin.YouTube.Youtube;
 
 namespace Jellyfin.Plugin.YouTube.Library;
 
-/// <summary>A user who has a video listed, and why: they follow its creator, or a search of theirs turned it up.</summary>
+/// <summary>
+/// A user who has a video listed, and why: they follow its creator, or a search of theirs turned it up. With neither,
+/// it is only in their history.
+/// </summary>
 public sealed record Holder(Guid User, bool Follows, bool Searched);
 
 public sealed record Listed(Video Video, string? Creator, IReadOnlyList<Holder> Holders);
@@ -41,7 +44,7 @@ public sealed record DownloadState(
 /// </summary>
 public sealed class VideoIndex(
     UserStore users, CreatorFeeds feeds, SearchStore searches, CheckStore checks, DownloadStore downloads, Downloader downloader,
-    Func<PlayPreferences> server, Func<CheckSettings> settings)
+    Func<PlayPreferences> server, Func<CheckSettings> settings, HistoryStore? history = null)
 {
     /// <summary>The videos in these users' folders, newest first.</summary>
     public IReadOnlyList<Listed> All(IReadOnlySet<Guid> existing)
@@ -49,12 +52,12 @@ public sealed class VideoIndex(
         var limit = settings().VideosPerCreator;
         var videos = new Dictionary<string, (Video Video, string? Creator)>(StringComparer.Ordinal);
         var holders = new Dictionary<string, Dictionary<Guid, Holder>>(StringComparer.Ordinal);
-        void Add(Video video, string? creator, Guid user, bool follows)
+        void Add(Video video, string? creator, Guid user, bool follows, bool searched)
         {
             videos.TryAdd(video.Id, (video, creator));
             if (!holders.TryGetValue(video.Id, out var of)) holders[video.Id] = of = [];
             var had = of.GetValueOrDefault(user) ?? new Holder(user, false, false);
-            of[user] = follows ? had with { Follows = true } : had with { Searched = true };
+            of[user] = had with { Follows = had.Follows || follows, Searched = had.Searched || searched };
         }
 
         // followed creators first: their listing says more about a video than a search result does
@@ -63,14 +66,20 @@ public sealed class VideoIndex(
             foreach (var creator in data.Creators)
             {
                 if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
-                foreach (var video in feed.Live.Concat(feed.Recordings.Take(limit))) Add(video, creator.Title, user, follows: true);
+                foreach (var video in feed.Live.Concat(feed.Recordings.Take(limit))) Add(video, creator.Title, user, follows: true, searched: false);
             }
         }
 
         foreach (var user in searches.Owners().Where(existing.Contains))
         {
             var search = searches.Get(user);
-            foreach (var video in search.Saved.Concat(search.Found.Select(f => f.Video))) Add(video, video.Channel, user, follows: false);
+            foreach (var video in search.Saved.Concat(search.Found.Select(f => f.Video))) Add(video, video.Channel, user, follows: false, searched: true);
+        }
+
+        foreach (var user in history?.Owners().Where(existing.Contains) ?? [])
+        {
+            foreach (var kept in history!.Get(user).All.Where(k => k.Video.IsRecording))
+                Add(kept.Video, kept.Video.Channel, user, follows: false, searched: false);
         }
 
         return videos.Values
@@ -86,7 +95,12 @@ public sealed class VideoIndex(
         var check = checks.Get(listed.Video.Id);
         if (check is null)
         {
-            if (!listed.Holders.Any(h => h.Follows)) return new CheckState(Checked.No, "Search results are checked when played", null);
+            if (!listed.Holders.Any(h => h.Follows))
+            {
+                return new CheckState(Checked.No, listed.Holders.Any(h => h.Searched)
+                    ? "Search results are checked when played"
+                    : "Videos only in a history are checked when played", null);
+            }
             return settings().Enabled
                 ? new CheckState(Checked.Waiting, "Waiting to be checked", null)
                 : new CheckState(Checked.No, "Checking in advance is switched off", null);

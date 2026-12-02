@@ -8,11 +8,11 @@ using MediaBrowser.Model.Channels;
 namespace Jellyfin.Plugin.YouTube.Search;
 
 /// <summary>
-/// The search folders in Jellyfin's database. Items are only ever made by Jellyfin itself, from the channel's listing
-/// of a folder; this asks for those listings.
+/// Our folders in Jellyfin's database. Items are only ever made by Jellyfin itself, from the channel's listing of a
+/// folder; this asks for those listings.
 /// </summary>
 public sealed class JellyfinSearchShelf(
-    IChannelManager channels, ILibraryManager library, IUserManager users, IUserDataManager userData, ItemSalt salt) : ISearchShelf
+    IChannelManager channels, ILibraryManager library, IUserManager users, IUserDataManager userData, ItemSalt salt) : ISearchShelf, IFolderShelf
 {
     private Guid ChannelId => library.GetNewItemId("Channel " + YouTubeChannel.ChannelName, typeof(Channel));
 
@@ -44,9 +44,12 @@ public sealed class JellyfinSearchShelf(
             .ToHashSet();
     }
 
-    public async Task ListAsync(Guid user, string folderKey, CancellationToken cancellationToken)
+    public Task ListAsync(Guid user, string folderKey, CancellationToken cancellationToken)
+        => ListAsync(new ItemId(ItemKind.SearchFolder, user, folderKey), cancellationToken);
+
+    public async Task ListAsync(ItemId id, CancellationToken cancellationToken)
     {
-        var external = new ItemId(ItemKind.SearchFolder, user, folderKey).External(salt.For(user));
+        var external = id.External(salt.For(id.Owner));
         var folder = Child(external);
         if (folder is null)
         {
@@ -56,22 +59,37 @@ public sealed class JellyfinSearchShelf(
 
         if (folder is null)
         {
-            DebugLog.Write("items", $"{DebugLog.User(user)}'s '{folderKey}' search folder is not in the channel: nothing to list");
+            DebugLog.Write("items", $"{DebugLog.User(id.Owner)}'s '{id.Key}' folder is not in the channel: nothing to list");
             return;
         }
 
         var listed = await channels.GetChannelItemsInternal(
             new InternalItemsQuery { ChannelIds = [ChannelId], Parent = folder }, new Progress<double>(), cancellationToken).ConfigureAwait(false);
+        var fresh = await KeyAsync(listed.Items, cancellationToken).ConfigureAwait(false);
+        DebugLog.Write("items", $"listed {DebugLog.User(id.Owner)}'s '{id.Key}' folder: {listed.Items.Count} item(s), {fresh} new");
+    }
 
-        // A new item gets this when Jellyfin first refreshes it, some time later. Until then a user's search groups all
-        // items without it into one, so only the first result would show.
-        var fresh = listed.Items.Where(i => string.IsNullOrEmpty(i.PresentationUniqueKey)).ToList();
-        DebugLog.Write("items", $"listed {DebugLog.User(user)}'s '{folderKey}' search folder: {listed.Items.Count} item(s), {fresh.Count} new");
+    public IReadOnlyList<string> Inside(ItemId folder)
+        => salt.Known && Child(folder.External(salt.For(folder.Owner))) is { } found
+            ? [.. library.GetItemList(new InternalItemsQuery { ChannelIds = [ChannelId], ParentId = found.Id })
+                .Select(i => ItemId.Parse(i.ExternalId)).OfType<ItemId>().Where(i => i.IsVideo).Select(i => i.Key)]
+            : [];
+
+    public Task CompleteAsync(IReadOnlyCollection<Guid> items, CancellationToken cancellationToken)
+        => KeyAsync(items.Select(library.GetItemById).OfType<BaseItem>(), cancellationToken);
+
+    // A new item gets this when Jellyfin first refreshes it, some time later. Until then a user's query groups all
+    // items without it into one, so only the first would show.
+    private static async Task<int> KeyAsync(IEnumerable<BaseItem> items, CancellationToken cancellationToken)
+    {
+        var fresh = items.Where(i => string.IsNullOrEmpty(i.PresentationUniqueKey)).ToList();
         foreach (var item in fresh)
         {
             item.PresentationUniqueKey = item.CreatePresentationUniqueKey();
             await item.UpdateToRepositoryAsync(ItemUpdateType.None, cancellationToken).ConfigureAwait(false);
         }
+
+        return fresh.Count;
     }
 
     public async Task ListRootAsync(CancellationToken cancellationToken)

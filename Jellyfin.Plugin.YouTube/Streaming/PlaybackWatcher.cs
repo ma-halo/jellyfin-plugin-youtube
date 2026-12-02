@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Downloads;
+using Jellyfin.Plugin.YouTube.Library;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using Microsoft.Extensions.Hosting;
@@ -9,9 +10,10 @@ namespace Jellyfin.Plugin.YouTube.Streaming;
 
 /// <summary>
 /// Which of our videos are paused, from what players report to Jellyfin. The stream addresses are asked by Jellyfin's
-/// ffmpeg, which carries on while the player is paused; this is how the downloading stops with it.
+/// ffmpeg, which carries on while the player is paused; this is how the downloading stops with it. What is watched is
+/// passed on to the history.
 /// </summary>
-public sealed class PlaybackWatcher(ISessionManager sessions, DownloadStore? downloads = null) : IHostedService
+public sealed class PlaybackWatcher(ISessionManager sessions, DownloadStore? downloads = null, IPlayLog? log = null) : IHostedService
 {
     private static readonly TimeSpan Silence = TimeSpan.FromMinutes(2);   // players report every few seconds, paused or not
     private readonly ConcurrentDictionary<string, (Guid Owner, string VideoId, bool Paused, DateTimeOffset At)> _plays = new();
@@ -69,10 +71,18 @@ public sealed class PlaybackWatcher(ISessionManager sessions, DownloadStore? dow
             Report(key, id.Owner, id.Key, e.IsPaused);
             downloads?.Touch(id.Key);
         }
+
+        Note(e);
     }
 
     private void OnStopped(object? sender, PlaybackStopEventArgs e)
     {
         if (Key(e) is { } key) Forget(key);
+        Note(e);
+    }
+
+    private void Note(PlaybackProgressEventArgs e)
+    {
+        if (ItemId.Parse(e.Item?.ExternalId) is { IsVideo: true } id) log?.Played(id, TimeSpan.FromTicks(e.PlaybackPositionTicks ?? 0));
     }
 }

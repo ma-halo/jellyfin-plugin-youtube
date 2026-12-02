@@ -216,6 +216,35 @@
         picker(section, body, note, me);
     }
 
+    // Jellyfin's phone and desktop apps open an address in the device's own browser when asked this way (Google refuses
+    // to sign anybody in inside an app's web view); a browser opens a new tab
+    function openOutside(address) {
+        if (window.NativeShell?.openUrl) window.NativeShell.openUrl(address, '_blank');
+        else window.open(address, '_blank', 'noopener,noreferrer');
+    }
+
+    /** Puts text on the clipboard; false when the browser does not let it. */
+    async function copy(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // browsers offer that over HTTPS only, and not every app does: the older way works there
+            const holder = element('textarea', document.body, text, 'position:fixed;top:0;left:0;opacity:0;');
+            holder.readOnly = true;
+            holder.select();
+            holder.setSelectionRange(0, text.length);
+            let copied = false;
+            try {
+                copied = document.execCommand('copy');
+            } catch {
+                // said below
+            }
+            holder.remove();
+            return copied;
+        }
+    }
+
     // Google's sign-in for devices without a keyboard: type the code shown here at the address shown here
     async function signIn(section, body, note) {
         stopPolling();
@@ -230,18 +259,38 @@
         note.textContent = '';
         section.textContent = '';
         element('h3', section, 'Your Google account');
-        const line = element('p', section, 'On any phone or computer, open ');
+        const line = element('p', section, 'Open ');
         const address = /^https:\/\//.test(start.verificationUrl) ? start.verificationUrl : null;
         if (address) {
             const link = element('a', line, address.replace(/^https:\/\/(www\.)?/, ''), 'color:#00a4dc;');
             link.href = address;
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
+            link.addEventListener('click', event => {
+                event.preventDefault();
+                openOutside(address);
+            });
         } else {
             element('span', line, start.verificationUrl);
         }
-        element('span', line, ' and enter this code:');
+        element('span', line, ', here or on any other device, and enter this code:');
         element('div', section, start.userCode, 'font-size:2em;letter-spacing:.15em;font-family:monospace;margin:.3em 0;user-select:all;').className = 'ytCode';
+        // each button on a line of its own, the code's first; the answer is on the button, as the note at the top of the
+        // page may be scrolled out of sight
+        const label = 'Copy code to clipboard';
+        let restore = null;
+        const copying = button(element('div', section), label, async () => {
+            const copied = await copy(start.userCode);
+            copying.textContent = copied ? 'Code copied' : 'Could not copy: select the code above';
+            clearTimeout(restore);
+            restore = setTimeout(() => { copying.textContent = label; }, 3000);
+        });
+        copying.classList.add('ytCopy');
+        if (address) {
+            // only on a press: a browser blocks a tab that opens by itself
+            button(element('div', section), window.NativeShell?.openUrl ? 'Open sign-in page in browser' : 'Open sign-in page in new tab',
+                () => openOutside(address), true).classList.add('ytOpen');
+        }
         element('p', section, 'Waiting for Google…', 'opacity:.7;');
         button(section, 'Cancel', () => { stopPolling(); load(body, note); });
 

@@ -561,10 +561,11 @@ export default function (view) {
     function accessCell(row, video) {
         const box = element('div', element('td', row), null, 'yt-badges');
         for (const user of video.users) {
-            const note = !user.access ? ' (no access)' : user.follows ? '' : ' (search)';
+            const note = !user.access ? ' (no access)' : user.follows ? '' : user.searched ? ' (search)' : ' (history)';
             const badge = element('span', box, user.username + note, 'yt-badge ' + (user.access ? 'is-own' : 'is-off'));
             badge.title = !user.access ? 'This account is disabled, or may not open the YouTube channel'
-                : [user.follows ? 'Follows the creator' : '', user.searched ? 'Found it by searching' : ''].filter(Boolean).join('; ');
+                : [user.follows ? 'Follows the creator' : '', user.searched ? 'Found it by searching' : '',
+                    user.follows || user.searched ? '' : 'Watched or downloaded it'].filter(Boolean).join('; ');
         }
     }
 
