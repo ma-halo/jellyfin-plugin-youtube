@@ -13,7 +13,7 @@ namespace Jellyfin.Plugin.YouTube.Tests;
 public sealed class StorageTests : IDisposable
 {
     private static readonly Guid Alice = Guid.NewGuid(), Bob = Guid.NewGuid();
-    private static readonly Creator One = new(ServiceTests.Channel, "Creator", null, false);
+    private static readonly Creator One = new(ServiceTests.Channel, "Creator", null);
     private readonly PluginFolder _folder = new(Path.Combine(Path.GetTempPath(), "ytplugin-storage-" + Guid.NewGuid().ToString("N")));
     private int _changes;
 
@@ -169,7 +169,7 @@ public sealed class StorageTests : IDisposable
         var searches = new SearchStore(_folder);
         var proxy = Proxies().Add(Proxy("good"));
         Damage(Path.Combine(_folder.Proxies, "0123456789abcdef0123456789abcdef.json"));
-        Damage(Path.Combine(_folder.UserFolder(Alice), "google.json"));
+        Damage(Path.Combine(_folder.UserFolder(Alice), "creators.json"));
         Damage(Path.Combine(_folder.Downloads, "aaaaaaaaaaa.720.json"));
         var video = Path.Combine(_folder.Downloads, "aaaaaaaaaaa.720.mp4");
         File.WriteAllText(video, "video");
@@ -177,7 +177,7 @@ public sealed class StorageTests : IDisposable
 
         var all = damaged.All(id => id == Alice ? "alice" : null);
         Assert.Equal(["download", "proxy", "user"], all.Select(d => d.Kind));
-        Assert.Equal("alice's Google sign-in", all[2].Name);
+        Assert.Equal("alice's followed creators", all[2].Name);
         Assert.Contains("without one", all[1].Effect);
 
         Assert.False(damaged.Delete("proxies/" + proxy.Id + ".json"));
@@ -204,9 +204,9 @@ public sealed class StorageTests : IDisposable
             new { Id = cookie, Name = "Main", Enabled = true, Health = Health.Unknown, Info = info, Version = 3, ChangedAt = DateTimeOffset.UtcNow },
         });
         PluginFolder.Write(Path.Combine(_folder.Cookies, cookie + ".txt"), System.Text.Encoding.UTF8.GetBytes(CookieText.Write(CookieText.Parse(Sample.SignedIn("kept")))));
-        var google = new GoogleLink("refresh", "Name", [new Subscription(ServiceTests.Channel, "Creator", null)], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        // with the Google sign-in this file once held, which is not taken over
         PluginFolder.Save(Path.Combine(_folder.Users, Alice.ToString("N") + ".json"),
-            new UserData([One], google, new UserPreferences(SearchBlocked: true)));
+            new { Creators = new[] { One }, Google = new { RefreshToken = "refresh" }, Preferences = new UserPreferences(SearchBlocked: true) });
         PluginFolder.Save(Path.Combine(_folder.OldSearches, Alice.ToString("N") + ".json"),
             new SearchData("cats", [new Video("aaaaaaaaaaa", "t", 5, null, null, "https://i.ytimg.com/x.jpg")], []));
 
@@ -219,12 +219,28 @@ public sealed class StorageTests : IDisposable
         Assert.Equal((cookie, 3), (set.Id, set.Version));
         Assert.Contains("kept", set.Text);
         var user = new UserStore(_folder).Get(Alice);
-        Assert.Equal(("refresh", ServiceTests.Channel, true), (user.Google!.RefreshToken, user.Creators.Single().ChannelId, user.Preferences!.SearchBlocked));
+        Assert.Equal((ServiceTests.Channel, true), (user.Creators.Single().ChannelId, user.Preferences!.SearchBlocked));
+        Assert.False(File.Exists(Path.Combine(_folder.UserFolder(Alice), "google.json")));
         Assert.Equal("cats", new SearchStore(_folder).Get(Alice).Query);
         Assert.False(File.Exists(_folder.OldProxies) || File.Exists(_folder.OldCookies) || Directory.Exists(_folder.OldSearches));
         Assert.Empty(Directory.GetFiles(_folder.Users, "*.json"));
         Assert.Empty(Directory.GetFiles(_folder.Cookies, "*.txt"));
         Assert.Empty(_folder.Damaged);
+    }
+
+    [Fact]
+    public void What_Google_sign_in_left_behind_is_deleted()
+    {
+        var files = new[]
+        {
+            Path.Combine(_folder.UserFolder(Alice), "google.json"), Path.Combine(_folder.UserFolder(Alice), "google.json.copy"),
+            Path.Combine(_folder.Settings, "google.json"), Path.Combine(_folder.Settings, "google.json.copy"),
+        };
+        foreach (var file in files) PluginFolder.Write(file, "refresh-token"u8.ToArray());
+        PluginFolder.Save(Path.Combine(_folder.UserFolder(Alice), "creators.json"), new[] { One });
+        OldLayout.Move(_folder);
+        Assert.All(files, file => Assert.False(File.Exists(file), file));
+        Assert.True(File.Exists(Path.Combine(_folder.UserFolder(Alice), "creators.json")));
     }
 
     [Fact]
@@ -237,7 +253,7 @@ public sealed class StorageTests : IDisposable
         Assert.True(File.Exists(_folder.OldProxies) && File.Exists(user));
         Assert.True(Proxies().Configured);   // never direct
         var users = new UserStore(_folder);
-        Assert.Equal(UserParts.Preferences | UserParts.Creators | UserParts.Google, users.Damaged(Alice));
+        Assert.Equal(UserParts.Preferences | UserParts.Creators, users.Damaged(Alice));
         Assert.Contains(Alice, users.All().Keys);
         Assert.Equal(["proxy", "user"], Damaged(users, new SearchStore(_folder)).All(_ => "alice").Select(d => d.Kind));
     }
@@ -248,13 +264,12 @@ public sealed class StorageTests : IDisposable
     public async Task Every_save_leaves_a_copy_and_deleting_removes_both()
     {
         var users = new UserStore(_folder);
-        var google = new GoogleLink("refresh", null, [], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        await users.UpdateAsync(Alice, u => u with { Creators = [One], Google = google }, default);
-        var file = Path.Combine(_folder.UserFolder(Alice), "google.json");
+        await users.UpdateAsync(Alice, u => u with { Creators = [One], Preferences = new UserPreferences(MinQuality: 480) }, default);
+        var file = Path.Combine(_folder.UserFolder(Alice), "preferences.json");
         Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(file + ".copy"));
         if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file + ".copy"));
-        await users.UpdateAsync(Alice, u => u with { Google = null }, default);
-        Assert.False(File.Exists(file) || File.Exists(file + ".copy"));   // no sign-in stays behind
+        await users.UpdateAsync(Alice, u => u with { Preferences = null }, default);
+        Assert.False(File.Exists(file) || File.Exists(file + ".copy"));   // nothing stays behind
 
         var proxies = Proxies();
         var proxy = proxies.Add(Proxy("a"));
@@ -423,15 +438,15 @@ public sealed class StorageTests : IDisposable
     public void Settings_are_taken_from_the_old_file_and_saved_group_by_group()
     {
         Damage(Before, "<xml/>");
-        var settings = new SettingsFiles(_folder).Load(Before, _ => new PluginConfiguration { MaxHeight = 720, GoogleClientSecret = "s", DownloadKeepDays = 0 });
+        var settings = new SettingsFiles(_folder).Load(Before, _ => new PluginConfiguration { MaxHeight = 720, SubtitleLanguages = "de", DownloadKeepDays = 0 });
         Assert.False(File.Exists(Before));
         Assert.Equal(SettingsFiles.Groups.Count, Directory.GetFiles(_folder.Settings, "*.json").Length);
-        Assert.Equal((720, "s", 0), (settings.MaxHeight, settings.GoogleClientSecret, settings.DownloadKeepDays));
+        Assert.Equal((720, "de", 0), (settings.MaxHeight, settings.SubtitleLanguages, settings.DownloadKeepDays));
 
         settings.SearchResults = 7;
         new SettingsFiles(_folder).Save(settings);
         var again = new SettingsFiles(_folder).Load(Before, NoOldFile);
-        Assert.Equal((720, 7, "s"), (again.MaxHeight, again.SearchResults, again.GoogleClientSecret));
+        Assert.Equal((720, 7, "de"), (again.MaxHeight, again.SearchResults, again.SubtitleLanguages));
     }
 
     [Theory]

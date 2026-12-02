@@ -305,7 +305,7 @@ public sealed class SearchServiceTests : IDisposable
         var followed = Video("cats", 1);
         _ytdlp.Listing = url => new Listing(ServiceTests.Channel, "Creator", null,
             url.EndsWith("/videos", StringComparison.Ordinal) ? [followed] : []);
-        await _users.UpdateAsync(User, d => d with { Creators = [new Creator(ServiceTests.Channel, "Creator", null, false)] }, default);
+        await _users.UpdateAsync(User, d => d with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default);
         await _feeds.GetAsync(ServiceTests.Channel, 30, default);
         var theirs = _shelf.Make(User, ItemKind.Recording, followed.Id);
         var service = Service();

@@ -4,7 +4,6 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.YouTube.Account;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
-using Jellyfin.Plugin.YouTube.Google;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Network;
 using Jellyfin.Plugin.YouTube.Search;
@@ -22,7 +21,6 @@ public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? Pre
 
 /// <summary>
 /// For administrators: the state of yt-dlp and installing it, the downloaded videos, and each user's YouTube settings.
-/// A user's Google sign-in itself is never shown or handed out; it can only be disconnected.
 /// </summary>
 [ApiController]
 [Authorize(Policy = Policies.RequiresElevation)]
@@ -112,10 +110,6 @@ public sealed class AdminController(
     public Task<ActionResult> Remove(Guid userId, string channelId, CancellationToken cancellationToken)
         => For(userId, user => library.RemoveAsync(user, channelId, cancellationToken));
 
-    [HttpDelete("users/{userId:guid}/google")]
-    public Task<ActionResult> Disconnect(Guid userId, CancellationToken cancellationToken)
-        => For(userId, user => library.DisconnectAsync(user, cancellationToken));
-
     [HttpDelete("users/{userId:guid}/search")]
     public Task<ActionResult> ClearSearch(Guid userId, CancellationToken cancellationToken)
         => For(userId, user => searching.ClearAsync(user, cancellationToken));
@@ -159,15 +153,13 @@ public sealed class AdminController(
             Id = account.Id.ToString("N"),
             Name = account.Username,
             Creators = data.Creators.Count,
-            Google = data.Google is not null,
             Damaged = users.Damaged(account.Id) != UserParts.None || searches.Damaged(account.Id),
-            GoogleName = data.Google?.AccountName,
             SearchBlocked = data.Preferences?.SearchBlocked == true,
             SearchResults = search.Saved.Count + search.Found.Count,
             data.Preferences?.MinQuality,
             data.Preferences?.PreferDownload,
             Following = !details ? null : data.Creators.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
-                .Select(c => new { c.ChannelId, c.Title, c.Thumbnail, c.FromGoogle, Status = library.Status(c.ChannelId) }).ToList(),
+                .Select(c => new { c.ChannelId, c.Title, c.Thumbnail, Status = library.Status(c.ChannelId) }).ToList(),
             Limit = library.Limit,
         };
     }
@@ -183,10 +175,6 @@ public sealed class AdminController(
         catch (Refusal refusal)
         {
             return StatusCode(refusal.Status, new { detail = refusal.Message });
-        }
-        catch (GoogleError error)
-        {
-            return StatusCode(502, new { detail = error.Message });
         }
 
         return Answer(Row(account, details: true));

@@ -49,8 +49,6 @@ public sealed record BackupOutcome(bool DryRun, IReadOnlyList<PartOutcome> Parts
 /// <summary>One user's settings, followed creators and search results, in a backup.</summary>
 public sealed record BackedUpUser(Guid Id, string Name, UserPreferences? Preferences, IReadOnlyList<Creator>? Creators, SearchData? Search);
 
-public sealed record BackedUpSignIn(Guid Id, string Name, GoogleLink Google);
-
 /// <summary>
 /// What an administrator set up and what users chose, as one file, and back. Not in it: downloaded videos, yt-dlp and
 /// Deno, and what is fetched again anyway (creators' video lists, checks).
@@ -66,13 +64,13 @@ public sealed class Backup(
     public const string Format = "jellyfin-youtube/backup";
     public const int Version = 1;
 
-    private const string Settings = "settings", Secret = "secret", Users = "users", SignIns = "signins", Proxies = "proxies", Cookies = "cookies";
+    private const string Settings = "settings", Secret = "secret", Users = "users", Proxies = "proxies", Cookies = "cookies";
     private const string DamagedHere = "it is stored in a damaged file here: restore or delete that first";
 
     /// <summary>The parts, in the order they are listed and imported.</summary>
     public static readonly IReadOnlyList<(string Id, string Label)> Parts =
     [
-        (Settings, "Server settings"), (Users, "Users' creators, settings and search results"), (SignIns, "Users' Google sign-ins"),
+        (Settings, "Server settings"), (Users, "Users' creators, settings and search results"),
         (Proxies, "Proxies"), (Cookies, "Cookies"), (Secret, "Item ids (keeps what was watched)"),
     ];
 
@@ -102,14 +100,12 @@ public sealed class Backup(
         var everyone = users.All();
         var owners = everyone.Keys.Union(searches.Owners()).Where(id => known.Any(a => a.Id == id)).ToList();
         var creators = owners.Sum(id => users.Get(id).Creators.Count);
-        var signedIn = everyone.Count(u => u.Value.Google is not null && known.Any(a => a.Id == u.Key));
         var secret = folder.Secret() is not null;
         BackupPart Part(string id, int count, string detail) => new(id, Label(id), count, detail);
         return
         [
-            Part(Settings, 1, string.IsNullOrEmpty(Server.Current.GoogleClientId) ? "without a Google client" : "with the Google client and its secret"),
+            Part(Settings, 1, "playback, downloads, checks, creators, search and logging"),
             Part(Users, owners.Count, $"{owners.Count} user(s), {creators} followed creator(s)"),
-            Part(SignIns, signedIn, $"{signedIn} connected user(s)"),
             Part(Proxies, proxies.All().Count, $"{proxies.All().Count} proxy(ies), passwords included"),
             Part(Cookies, cookies.All().Count, $"{cookies.All().Count} cookie set(s)"),
             Part(Secret, secret ? 1 : 0, secret ? "the key item ids are made with" : "damaged here"),
@@ -137,10 +133,9 @@ public sealed class Backup(
             file["Settings"] = groups;
         }
 
-        if (wanted.Contains(Users) || wanted.Contains(SignIns))
+        if (wanted.Contains(Users))
         {
             var mine = new List<BackedUpUser>();
-            var signIns = new List<BackedUpSignIn>();
             foreach (var id in users.All().Keys.Union(searches.Owners()).Order())
             {
                 if (known.FirstOrDefault(a => a.Id == id) is not { } account) continue;   // removed from the server
@@ -153,15 +148,9 @@ public sealed class Backup(
                     damaged.HasFlag(UserParts.Preferences) ? null : data.Preferences,   // not the cautious stand-in
                     damaged.HasFlag(UserParts.Creators) ? null : data.Creators,
                     searchDamaged || search.IsEmpty ? null : search));
-                if (data.Google is not null) signIns.Add(new BackedUpSignIn(id, account.Name, data.Google));
             }
 
-            if (wanted.Contains(Users)) file["Users"] = mine;
-            if (wanted.Contains(SignIns))
-            {
-                file["SignIns"] = signIns;
-                file["SignInClient"] = Server.Current.GoogleClientId;   // a sign-in works with the client it was made with
-            }
+            file["Users"] = mine;
         }
 
         if (wanted.Contains(Proxies))
@@ -216,7 +205,6 @@ public sealed class Backup(
                 {
                     case Settings: ImportSettings(run); break;
                     case Users: await ImportUsersAsync(run, cancellationToken).ConfigureAwait(false); break;
-                    case SignIns: await ImportSignInsAsync(run, cancellationToken).ConfigureAwait(false); break;
                     case Proxies: ImportProxies(run); break;
                     case Cookies: ImportCookies(run); break;
                     case Secret: ImportSecret(run); break;
@@ -250,9 +238,6 @@ public sealed class Backup(
         public List<PartOutcome> Parts { get; } = [];
 
         public List<string> Warnings { get; } = [];
-
-        /// <summary>The Google client this server has once the import is done.</summary>
-        public string? Client { get; set; }
 
         public PartOutcome Part(string id, int count)
         {
@@ -316,14 +301,6 @@ public sealed class Backup(
                 values = null;
             }
 
-            if (group.Name == "google" && !string.IsNullOrEmpty(before.GoogleClientId) && values is not null
-                && values.GetValueOrDefault(nameof(PluginConfiguration.GoogleClientId)) is { ValueKind: JsonValueKind.String } id && id.GetString()!.Length == 0)
-            {
-                part.Unchanged++;
-                part.Messages.Add("google settings: this server's Google client is kept, as the backup has none");
-                continue;
-            }
-
             if (values is null || !SettingsFiles.TryTake(next, group.Name, values))
             {
                 Skip(part, group.Name + " settings", "their values cannot be used");
@@ -334,9 +311,6 @@ public sealed class Backup(
             else part.Updated++;
         }
 
-        run.Client = next.GoogleClientId;
-        if (!string.IsNullOrEmpty(before.GoogleClientId) && before.GoogleClientId != next.GoogleClientId)
-            run.Warnings.Add("The Google client changes: users connected with the present one have to connect again.");
         if (!run.DryRun && part.Updated > 0) Server.Apply(next);
     }
 
@@ -411,51 +385,6 @@ public sealed class Backup(
                 await users.UpdateAsync(account.Id, data => data with { Preferences = preferences, Creators = creators }, cancellationToken).ConfigureAwait(false);
             if (searching) await searches.UpdateAsync(account.Id, _ => results, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    private async Task ImportSignInsAsync(Run run, CancellationToken cancellationToken)
-    {
-        var list = List(Field(run.File, "SignIns"));
-        var part = run.Part(SignIns, list.Count);
-        var known = accounts();
-        var taken = new HashSet<Guid>();
-        foreach (var entry in list)
-        {
-            var signIn = Read<BackedUpSignIn>(entry);
-            var name = signIn?.Name ?? "a user";
-            if (signIn?.Google is not { RefreshToken.Length: > 0, Subscriptions: not null } link
-                || !link.Subscriptions.All(s => s is { ChannelId: not null, Title: not null }))
-            {
-                Skip(part, name, "this sign-in cannot be used");
-                continue;
-            }
-
-            if (Match(known, signIn.Id, signIn.Name) is not { } account || !taken.Add(account.Id))
-            {
-                Skip(part, name, "this server has no user of that name");
-                continue;
-            }
-
-            var now = users.Get(account.Id).Google;
-            if (users.Damaged(account.Id).HasFlag(UserParts.Google))
-            {
-                Skip(part, account.Name, DamagedHere);
-            }
-            else if (now is not null && (!run.Replace || now.RefreshToken == link.RefreshToken))
-            {
-                part.Unchanged++;
-            }
-            else
-            {
-                if (now is null) part.Added++;
-                else part.Updated++;
-                if (!run.DryRun) await users.UpdateAsync(account.Id, data => data with { Google = link }, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        var madeWith = Field(run.File, "SignInClient") is { ValueKind: JsonValueKind.String } c ? c.GetString() : null;
-        if (part.Added + part.Updated > 0 && madeWith is not null && madeWith != (run.Client ?? Server.Current.GoogleClientId))
-            run.Warnings.Add("These Google sign-ins were made with another Google client than this server has: they work once that client is set (it comes with the server settings).");
     }
 
     private void ImportProxies(Run run)

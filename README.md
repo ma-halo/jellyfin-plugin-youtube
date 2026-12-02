@@ -12,7 +12,7 @@ companion service. Proof of concept.
   **downloaded first**, with a progress bar in the web player.
 - **Subtitles** to pick in the player: the video's own, YouTube's automatic ones, and translations.
 - **Live streams** play from the live edge.
-- **Follow** a creator by `@name` or address, or sign in to Google and tick them in your subscriptions.
+- **Follow** a creator by `@name` or address.
 - **Search** all of YouTube, from Jellyfin's search box (`yt cats`) or the user's YouTube page.
 - **Release dates** in full under cards and on a video's page (Jellyfin Web).
 
@@ -31,27 +31,20 @@ companion service. Proof of concept.
    them current. To use your own copy instead, put `yt-dlp` on the PATH or set `YTPLUGIN_YTDLP`.
 3. Users open their settings → **YouTube**.
 
-### Google sign-in (optional)
+### Google sign-in was taken out
 
-Lets a user list their subscriptions. It is not used to play anything.
-
-1. In a Google Cloud project, enable the **YouTube Data API v3**.
-2. Set up the consent screen with the scope `https://www.googleapis.com/auth/youtube.readonly`. While the app is in
-   testing, add each user as a test user; Google then expires sign-ins after 7 days.
-3. Create an OAuth client of the type **TVs and Limited Input devices**. A "Web application" client is refused.
-4. Enter its ID and secret on the plugin's settings page.
-
-The user presses **Connect Google** and is shown a code, with a button that copies it. A second button opens
-google.com/device — in a new tab in a browser, in the device's own browser from Jellyfin's phone and desktop apps — or
-they open it on any other device, and enter the code. No redirect address, public name or HTTPS is needed on Jellyfin's side.
+Choosing creators from a Google account's subscriptions no longer exists. The code is kept on the branch
+`archive/google-oauth`. When the plugin starts it deletes what the feature left in `youtube-plugin/` (each user's
+`google.json`, and the client ID and secret in `settings/google.json`); a person can still withdraw the access at
+myaccount.google.com/permissions. Creators that were chosen from subscriptions stay followed, as any other. Backups made
+earlier import as before, without their sign-ins and Google settings.
 
 ## Settings
 
 Dashboard → Plugins → YouTube: **Overview**, **Videos** (see below), **Playback** (preferred minimum and largest quality, formats that play
 without transcoding, checking in advance), **Downloads** (allow, prefer over streaming, days to keep; what is stored), **Connection**
-(cookies and proxies, see below), **Creators & Search**
-(with Google sign-in), and **Users**: a table of users whose **Edit** button manages their creators, Google account,
-search permission and own playback settings.
+(cookies and proxies, see below), **Creators & Search**, and **Users**: a table of users whose **Edit** button manages
+their creators, search permission and own playback settings.
 
 ### The Videos tab
 
@@ -77,8 +70,8 @@ In `<Jellyfin data>/youtube-plugin`, as JSON files, one for each thing, so that 
 
 | File | Holds |
 |---|---|
-| `settings/<group>.json` | the server's settings: `playback`, `downloads`, `checks`, `creators`, `search`, `google`, `logging` |
-| `users/<user>/preferences.json`, `creators.json`, `google.json`, `search.json`, `history.json` | one user's settings, followed creators, Google sign-in, search results, and what they watched and downloaded |
+| `settings/<group>.json` | the server's settings: `playback`, `downloads`, `checks`, `creators`, `search`, `logging` |
+| `users/<user>/preferences.json`, `creators.json`, `search.json`, `history.json` | one user's settings, followed creators, search results, and what they watched and downloaded |
 | `proxies/<id>.json`, `cookies/<id>.json` | one proxy; one cookie set, cookies included |
 | `downloads/<video>.<quality>.json` | the note beside each downloaded video |
 | `feeds/`, `checks/` | what can be fetched again: a damaged one is simply made anew |
@@ -157,8 +150,7 @@ Google account: use one made for this.** (A `cookies.txt` placed in `youtube-plu
 
 **Proxies**: HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5 and SOCKS5h, with a user name and password where the kind takes them.
 The video itself is fetched through the same proxy as it was asked for through (YouTube ties its addresses to the
-asker), so streaming and downloads use the proxy's bandwidth. Google sign-in, thumbnails and installing yt-dlp do not
-use it.
+asker), so streaming and downloads use the proxy's bandwidth. Thumbnails and installing yt-dlp do not use it.
 
 **Order and failover.** The first usable entry of each list is used; move entries to change the order, or switch them
 off. When a request fails:
@@ -194,7 +186,7 @@ Settings → Overview → **Debug logging** writes what the plugin does to `YouT
 | `stream`, `youtube`, `serve` | resolving, the wait, the checks; each request to YouTube (host, format number, bytes, status); each request for a file |
 | `download` | starting, joining, progress by tenths, results, removals |
 | `network` | which proxy and cookies each attempt used, checks, and what was marked failed or rests |
-| `creator`, `channel`, `items`, `access`, `google`, `admin`, `sync` | feeds, folder listings, access rules and refusals, Google answers, administrators' changes |
+| `creator`, `channel`, `items`, `access`, `admin`, `sync` | feeds, folder listings, access rules and refusals, administrators' changes |
 
 Keys, sign-ins, cookies, YouTube's signed addresses and the server's stream tickets are masked, but the file shows what
 users search for and play, so switch it off when done. It stops at 100 MB a day; Jellyfin's "Clean Log Directory" task
@@ -311,18 +303,18 @@ that a play makes. The result is under **Media Info** in the video's menu, for e
 - **Downloads** are checked against the checksum published with the same release: this catches damage, not a
   compromised release.
 - **Administrators** see and change each user's followed creators, search permission, search results and playback
-  settings, and can disconnect their Google account (its sign-in is never shown).
+  settings.
 - **Proxy passwords and cookies** are stored unencrypted in files only Jellyfin's account can read, are never handed
   back by the plugin's API, are masked in its debug log, and reach yt-dlp in private files rather than on its command
   line.
 - **Stored** in `<Jellyfin data>/youtube-plugin/` (files readable by Jellyfin's account only): what each user follows,
-  what their searches found, and Google refresh tokens, **unencrypted**. Protect it and its backups.
+  what their searches found and watched, **unencrypted**. Protect it and its backups.
 
 ## Backup export and import
 
 The **Backup** tab on the plugin's settings page exports and imports the plugin's state as JSON.
 
-- **Export** can include any combination of: server settings, users' creators/settings/search results, Google sign-ins,
+- **Export** can include any combination of: server settings, users' creators/settings/search results,
   proxies, cookie sets and the plugin secret (the key used for item ids).
 - **Import** supports:
   - **Keep existing values**: add what is missing only.
@@ -330,7 +322,7 @@ The **Backup** tab on the plugin's settings page exports and imports the plugin'
 - **Review import** (`dryRun`) runs the same checks and pairing logic as an import, but writes nothing.
 - Damaged files on this server are never overwritten by import; those entries are skipped with a reason.
 
-The backup includes secrets (Google client secret, users' refresh tokens, proxy passwords and cookies) **unencrypted**.
+The backup includes secrets (proxy passwords and cookies) **unencrypted**.
 Treat it like credentials.
 
 ## Limits
@@ -359,11 +351,7 @@ dotnet test Jellyfin.Plugin.YouTube.Tests
 dotnet build Jellyfin.Plugin.YouTube -c Release -o build
 ```
 
-With web-restream's development server (`jellyfin_dev/`): `./jf youtube install`, and `./jf youtube google` once the
-client's JSON file is saved there.
-
-For testing the sign-in without Google, `YTPLUGIN_GOOGLE_OAUTH_URL` and `YTPLUGIN_YOUTUBE_API_URL` point the plugin at a
-stand-in.
+With web-restream's development server (`jellyfin_dev/`): `./jf youtube install`.
 
 ## Interface other tools use
 

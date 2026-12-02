@@ -168,7 +168,7 @@ public sealed class CheckTests : IDisposable
             [Recording(Second, 2), Recording(First, 1), Recording(Third, 3)],
             [new Video("liveliveliv", "live", null, null, "is_live", "https://i.ytimg.com/x.jpg")], Now, Now, null));
         var users = new UserStore(folder);
-        users.UpdateAsync(Guid.NewGuid(), u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null, false)] }, default).Wait();
+        users.UpdateAsync(Guid.NewGuid(), u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default).Wait();
         var feeds = new CreatorFeeds(folder, new FakeYtDlp(), NullLogger<CreatorFeeds>.Instance);
         var store = new CheckStore(folder);
         var inspector = new FakeInspector();

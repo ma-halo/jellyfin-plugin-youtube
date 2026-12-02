@@ -39,7 +39,7 @@ public sealed class HistoryTests : IDisposable
             ServiceTests.Channel, "Creator", null, [Recording(Listed), Recording(Other, 20)],
             [new Video(Live, "On air", null, null, "is_live", "https://i.ytimg.com/x.jpg")], _now, _now, null));
         var users = new UserStore(folder);
-        await users.UpdateAsync(User, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null, false)] }, default);
+        await users.UpdateAsync(User, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default);
         var searches = new SearchStore(folder);
         await searches.UpdateAsync(User, _ => new SearchData("q", [Recording(Result)], []), default);
         var feeds = new CreatorFeeds(folder, _ytdlp, NullLogger<CreatorFeeds>.Instance);

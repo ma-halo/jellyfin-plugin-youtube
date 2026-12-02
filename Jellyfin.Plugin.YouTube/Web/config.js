@@ -701,7 +701,7 @@ export default function (view) {
             return;
         }
         box.textContent = '';
-        const rows = table(box, ['User', 'Creators', 'Google', 'Search', 'Playback', '']);
+        const rows = table(box, ['User', 'Creators', 'Search', 'Playback', '']);
         for (const user of list) {
             const row = element('tr', rows);
             row.dataset.user = user.name;
@@ -710,7 +710,6 @@ export default function (view) {
             element('span', name, user.name);
             if (user.damaged) element('span', name, 'Damaged file', 'yt-badge is-off ytUserDamaged');
             element('td', row, String(user.creators));
-            element('span', element('td', row), user.google ? user.googleName || 'Connected' : 'Not connected', 'yt-badge' + (user.google ? ' is-on' : ''));
             const search = element('td', row);
             element('span', search, user.searchBlocked ? 'Blocked' : 'Allowed', 'yt-badge ' + (user.searchBlocked ? 'is-off' : 'is-on'));
             if (user.searchResults) element('span', search, ' ' + user.searchResults + ' result(s)');
@@ -1059,7 +1058,7 @@ export default function (view) {
             }
             const label = element('div', line, null, 'yt-label');
             element('b', label, creator.title);
-            element('span', label, creator.status + (creator.fromGoogle ? ' · from their subscriptions' : ''));
+            element('span', label, creator.status);
             button(line, 'Remove', 'person_remove',
                 () => change('DELETE', 'creators/' + encodeURIComponent(creator.channelId), undefined, creator.title + ' removed.'), 'is-danger ytUserRemove');
         }
@@ -1078,15 +1077,6 @@ export default function (view) {
             }
         });
         button(add, 'Follow', 'person_add', follow, 'is-primary ytUserFollow');
-
-        const google = card(body, 'Google account', 'account_circle', 'ytUserGoogle');
-        const state = row(google, user.google ? user.googleName || 'Connected' : 'Not connected',
-            user.google ? 'Disconnecting also removes the creators chosen from the subscriptions.' : 'Only the user can connect it, on their own YouTube page.');
-        if (user.google) {
-            button(state, 'Disconnect', 'link_off', () => {
-                if (window.confirm('Disconnect ' + user.name + "'s Google account?")) change('DELETE', 'google', undefined, 'Disconnected.');
-            }, 'is-danger ytUserDisconnect');
-        }
     }
 
     $('.ytAddProxy').addEventListener('click', () => proxyForm(null));

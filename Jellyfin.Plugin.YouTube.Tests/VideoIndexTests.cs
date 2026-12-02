@@ -34,7 +34,7 @@ public sealed class VideoIndexTests : IDisposable
             [new Video(Live, "On air", null, null, "is_live", "https://i.ytimg.com/x.jpg")], Now, Now, null));
         var users = new UserStore(folder);
         foreach (var user in new[] { Alice, Gone })
-            await users.UpdateAsync(user, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null, false)] }, default);
+            await users.UpdateAsync(user, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default);
         var searches = new SearchStore(folder);
         await searches.UpdateAsync(Bob, _ => new SearchData("q", [Recording(Found, 3, "Someone"), Recording(New, 1, "Creator")], []), default);
         var checks = new CheckStore(folder);

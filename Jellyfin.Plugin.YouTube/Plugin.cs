@@ -6,7 +6,6 @@ using Jellyfin.Plugin.YouTube.Account;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
-using Jellyfin.Plugin.YouTube.Google;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Network;
 using Jellyfin.Plugin.YouTube.Search;
@@ -84,10 +83,6 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>Writes every query and decision to YouTube_&lt;date&gt;.log in Jellyfin's log folder.</summary>
     public bool DebugLogging { get; set; }
 
-    /// <summary>An OAuth client of the type "TVs and Limited Input devices"; empty = no Google sign-in.</summary>
-    public string GoogleClientId { get; set; } = string.Empty;
-
-    public string GoogleClientSecret { get; set; } = string.Empty;
 }
 
 public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages, IDamagedSettings, IPluginSettings
@@ -296,8 +291,6 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             var sync = s.GetRequiredService<SyncService>();
             return new MyLibrary(
                 s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<IYtDlp>(),
-                new GoogleClient(new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, GoogleAddresses.FromEnvironment()),
-                () => Settings is { GoogleClientId.Length: > 0, GoogleClientSecret.Length: > 0 } c ? new GoogleApp(c.GoogleClientId.Trim(), c.GoogleClientSecret.Trim()) : null,
                 () => Math.Clamp(Settings.MaxCreatorsPerUser, 1, 500),
                 sync.Wake);
         });

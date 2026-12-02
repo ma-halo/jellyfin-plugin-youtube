@@ -26,7 +26,6 @@ public sealed class SettingsFiles(PluginFolder folder)
             nameof(PluginConfiguration.LiveCheckMinutes), nameof(PluginConfiguration.VideoCheckMinutes),
         ],
         ["search"] = [nameof(PluginConfiguration.EnableSearch), nameof(PluginConfiguration.SearchResults)],
-        ["google"] = [nameof(PluginConfiguration.GoogleClientId), nameof(PluginConfiguration.GoogleClientSecret)],
         ["logging"] = [nameof(PluginConfiguration.DebugLogging)],
     };
 

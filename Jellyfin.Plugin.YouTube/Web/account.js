@@ -1,5 +1,4 @@
-// "YouTube" in a user's settings: search YouTube, follow creators by their address, or sign in to Google and choose
-// from your subscriptions. In the player: a progress bar while a video is downloaded before it plays. On the pages: the
+// "YouTube" in a user's settings: search YouTube, or follow creators by their address. In the player: a progress bar while a video is downloaded before it plays. On the pages: the
 // day a video came out, its Media Info collected when asked for, and an administrator's button that downloads it.
 // Everything goes through the plugin with the user's own Jellyfin login; text is only ever set as text.
 (() => {
@@ -103,7 +102,6 @@
         body.textContent = '';
         searching(body, note, me.search);
         followed(body, note, me);
-        google(body, note, me);
     }
 
     const length = seconds => {
@@ -191,183 +189,10 @@
             picture(row, creator.thumbnail);
             const text = element('div', row, null, 'flex:1;');
             element('div', text, creator.title);
-            element('div', text, creator.status + (creator.fromGoogle ? ' · from your subscriptions' : ''), 'font-size:.8em;opacity:.65;');
+            element('div', text, creator.status, 'font-size:.8em;opacity:.65;');
             button(row, 'Remove', () => change(body, note, 'DELETE', `YouTube/me/creators/${encodeURIComponent(creator.channelId)}`,
                 undefined, `${creator.title} removed.`)).classList.add('ytRemove');
         }
-    }
-
-    function google(body, note, me) {
-        const section = element('div', body);
-        section.className = 'ytGoogle';
-        element('h3', section, 'Your Google account');
-        const state = me.google;
-        if (!state.connected) {
-            if (!state.available) {
-                element('p', section, 'Google sign-in is not set up on this server. You can still follow creators by their address.');
-                return;
-            }
-            element('p', section, 'Sign in to choose creators from your subscriptions. Only read access is asked for, '
-                + 'and it is not used to play videos: members-only videos are not available.');
-            button(section, 'Connect Google', () => signIn(section, body, note), true).classList.add('ytConnect');
-            return;
-        }
-        element('p', section, state.accountName ? `Connected: ${state.accountName}` : 'Connected.').className = 'ytConnected';
-        picker(section, body, note, me);
-    }
-
-    // Jellyfin's phone and desktop apps open an address in the device's own browser when asked this way (Google refuses
-    // to sign anybody in inside an app's web view); a browser opens a new tab
-    function openOutside(address) {
-        if (window.NativeShell?.openUrl) window.NativeShell.openUrl(address, '_blank');
-        else window.open(address, '_blank', 'noopener,noreferrer');
-    }
-
-    /** Puts text on the clipboard; false when the browser does not let it. */
-    async function copy(text) {
-        try {
-            await navigator.clipboard.writeText(text);
-            return true;
-        } catch {
-            // browsers offer that over HTTPS only, and not every app does: the older way works there
-            const holder = element('textarea', document.body, text, 'position:fixed;top:0;left:0;opacity:0;');
-            holder.readOnly = true;
-            holder.select();
-            holder.setSelectionRange(0, text.length);
-            let copied = false;
-            try {
-                copied = document.execCommand('copy');
-            } catch {
-                // said below
-            }
-            holder.remove();
-            return copied;
-        }
-    }
-
-    // Google's sign-in for devices without a keyboard: type the code shown here at the address shown here
-    async function signIn(section, body, note) {
-        stopPolling();
-        note.textContent = 'Asking Google for a code…';
-        let start;
-        try {
-            start = await call('POST', 'YouTube/me/google/signin', {});
-        } catch (error) {
-            note.textContent = error.message;
-            return;
-        }
-        note.textContent = '';
-        section.textContent = '';
-        element('h3', section, 'Your Google account');
-        const line = element('p', section, 'Open ');
-        const address = /^https:\/\//.test(start.verificationUrl) ? start.verificationUrl : null;
-        if (address) {
-            const link = element('a', line, address.replace(/^https:\/\/(www\.)?/, ''), 'color:#00a4dc;');
-            link.href = address;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.addEventListener('click', event => {
-                event.preventDefault();
-                openOutside(address);
-            });
-        } else {
-            element('span', line, start.verificationUrl);
-        }
-        element('span', line, ', here or on any other device, and enter this code:');
-        element('div', section, start.userCode, 'font-size:2em;letter-spacing:.15em;font-family:monospace;margin:.3em 0;user-select:all;').className = 'ytCode';
-        // each button on a line of its own, the code's first; the answer is on the button, as the note at the top of the
-        // page may be scrolled out of sight
-        const label = 'Copy code to clipboard';
-        let restore = null;
-        const copying = button(element('div', section), label, async () => {
-            const copied = await copy(start.userCode);
-            copying.textContent = copied ? 'Code copied' : 'Could not copy: select the code above';
-            clearTimeout(restore);
-            restore = setTimeout(() => { copying.textContent = label; }, 3000);
-        });
-        copying.classList.add('ytCopy');
-        if (address) {
-            // only on a press: a browser blocks a tab that opens by itself
-            button(element('div', section), window.NativeShell?.openUrl ? 'Open sign-in page in browser' : 'Open sign-in page in new tab',
-                () => openOutside(address), true).classList.add('ytOpen');
-        }
-        element('p', section, 'Waiting for Google…', 'opacity:.7;');
-        button(section, 'Cancel', () => { stopPolling(); load(body, note); });
-
-        const mine = polling = { timer: null };
-        const wait = Math.max(1, start.interval) * 1000;
-        const ask = async () => {
-            try {
-                const answer = await call('POST', 'YouTube/me/google/poll', {});
-                if (polling !== mine) return;
-                if (answer.state === 'pending') {
-                    mine.timer = setTimeout(ask, wait);
-                    return;
-                }
-                stopPolling();
-                if (answer.state === 'connected') {
-                    note.textContent = 'Google is connected. Choose the creators to follow.';
-                    show(body, note, answer.me);
-                } else {
-                    note.textContent = answer.state === 'denied' ? 'The sign-in was refused at Google.' : 'The code expired. Connect again.';
-                    load(body, note);
-                }
-            } catch (error) {
-                if (polling !== mine) return;
-                stopPolling();
-                note.textContent = error.message;
-                load(body, note);
-            }
-        };
-        mine.timer = setTimeout(ask, wait);
-    }
-
-    function picker(section, body, note, me) {
-        const subscriptions = [...me.google.subscriptions].sort((a, b) => b.followed - a.followed);
-        const byAddress = me.creators.filter(c => !c.fromGoogle);
-        const room = Math.max(0, me.limit - byAddress.length);
-        const count = element('p', section);
-        const search = element('input', section, null, 'width:100%;padding:.6em;box-sizing:border-box;margin-bottom:.6em;');
-        search.type = 'search';
-        search.placeholder = 'Search your subscriptions';
-        const list = element('div', section, null, 'max-height:40vh;overflow:auto;border:1px solid #444;border-radius:.3em;');
-        const boxes = [];
-        const recount = () => {
-            const chosen = boxes.filter(b => b.checked && !b.dataset.manual).length;
-            count.textContent = `${chosen} of ${room} chosen from your subscriptions`;
-            for (const b of boxes) b.disabled = !!b.dataset.manual || (!b.checked && chosen >= room);
-        };
-        for (const channel of subscriptions) {
-            const row = element('label', list, null, 'display:flex;align-items:center;gap:.7em;padding:.45em .7em;cursor:pointer;');
-            row.dataset.title = channel.title.toLowerCase();
-            const box = element('input', row);
-            box.type = 'checkbox';
-            box.checked = channel.followed;
-            box.value = channel.channelId;
-            if (byAddress.some(c => c.channelId === channel.channelId)) box.dataset.manual = '1';
-            box.addEventListener('change', recount);
-            boxes.push(box);
-            picture(row, channel.thumbnail);
-            element('div', row, channel.title + (box.dataset.manual ? ' (added by address)' : ''));
-        }
-        if (!subscriptions.length) element('p', list, 'No subscriptions listed. Press "Refresh subscriptions" to read them again.', 'padding:0 .7em;');
-        search.addEventListener('input', () => {
-            const wanted = search.value.trim().toLowerCase();
-            for (const row of list.querySelectorAll('label')) row.style.display = row.dataset.title.includes(wanted) ? 'flex' : 'none';
-        });
-        recount();
-
-        const actions = element('div', section, null, 'margin-top:.8em;');
-        button(actions, 'Save', () => change(body, note, 'PUT', 'YouTube/me/google/follow',
-            { ChannelIds: boxes.filter(b => b.checked && !b.dataset.manual).map(b => b.value) },
-            'Saved. Their videos appear under Channels → YouTube.'), true).classList.add('ytSave');
-        button(actions, 'Refresh subscriptions', () => change(body, note, 'POST', 'YouTube/me/google/refresh', {}, 'Subscriptions re-read.'));
-        button(actions, 'Sign in again', () => signIn(section, body, note));
-        button(actions, 'Disconnect', () => {
-            if (window.confirm('Disconnect Google? The creators you chose from your subscriptions are removed.')) {
-                change(body, note, 'DELETE', 'YouTube/me/google', undefined, 'Google is disconnected.');
-            }
-        }).classList.add('ytDisconnect');
     }
 
     // ── before a video plays ────────────────────────────────────────────

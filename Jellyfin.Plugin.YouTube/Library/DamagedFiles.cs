@@ -39,7 +39,6 @@ public sealed class DamagedFiles(
         ["checks"] = "Checking videos in advance is off.",
         ["creators"] = "Folders list up to 200 videos, so that none disappears.",
         ["search"] = "Search is off.",
-        ["google"] = "Google sign-in is not set up.",
         ["logging"] = "Debug logging is off.",
     };
 
@@ -104,7 +103,6 @@ public sealed class DamagedFiles(
             {
                 "preferences" => ("preferences", "The server's settings apply to them, and they cannot search."),
                 "creators" => ("followed creators", "Their creator folders stay, but the videos in them cannot be played, and the list cannot be changed."),
-                "google" => ("Google sign-in", "They count as not connected."),
                 "search" => ("search results", "Their search folders stay, but those results cannot be played, and they cannot search."),
                 "history" => ("watched and downloaded videos", "Their \"Recently watched\" and \"Downloaded\" folders stay as they are, and nothing is added to them."),
                 _ => (stem, "It is not used."),

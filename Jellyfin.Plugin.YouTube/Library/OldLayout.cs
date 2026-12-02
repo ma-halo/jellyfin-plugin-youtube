@@ -24,6 +24,22 @@ public static class OldLayout
             id => File.Delete(Path.Combine(folder.Cookies, id + ".txt")));
         Users(folder);
         Searches(folder);
+        DropGoogle(folder);
+    }
+
+    /// <summary>
+    /// Google sign-in was taken out: the sign-ins (refresh tokens) and the client's secret it left in files are deleted. A
+    /// person can still withdraw access at myaccount.google.com/permissions.
+    /// </summary>
+    private static void DropGoogle(PluginFolder folder)
+    {
+        var left = new List<string> { Path.Combine(folder.Settings, "google.json") };
+        if (Directory.Exists(folder.Users)) left.AddRange(Directory.GetDirectories(folder.Users).Select(own => Path.Combine(own, "google.json")));
+        foreach (var file in left.Where(File.Exists))
+        {
+            folder.Delete(file);
+            DebugLog.Write("files", $"deleted {Path.GetRelativePath(folder.Root, file)}: Google sign-in is no longer part of the plugin");
+        }
     }
 
     private static void List(string old, string directory, Action<JsonObject, string> complete, Action<string> tidy)
@@ -62,7 +78,7 @@ public static class OldLayout
         foreach (var old in Directory.GetFiles(folder.Users, "*.json"))
         {
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(old), "N", out var user) || Read(old) is not JsonObject data) continue;
-            foreach (var (part, name) in new[] { ("Creators", "creators"), ("Google", "google"), ("Preferences", "preferences") })
+            foreach (var (part, name) in new[] { ("Creators", "creators"), ("Preferences", "preferences") })
             {
                 var target = Path.Combine(folder.UserFolder(user), name + ".json");
                 if (data[part] is { } value && !File.Exists(target)) PluginFolder.Save(target, value);

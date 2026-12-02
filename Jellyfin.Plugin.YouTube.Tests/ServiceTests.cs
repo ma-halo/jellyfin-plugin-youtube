@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using Jellyfin.Plugin.YouTube.Account;
-using Jellyfin.Plugin.YouTube.Google;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Streaming;
 using Jellyfin.Plugin.YouTube.Youtube;
@@ -172,81 +171,6 @@ public sealed class ServiceTests : IDisposable
         await Assert.ThrowsAsync<ToolError>(() => restarted.GetAsync("UCxxxxxxxxxxxxxxxxxxxxxx", 10, default));
     }
 
-    [Fact]
-    public async Task A_sign_in_is_kept_when_the_subscriptions_cannot_be_listed()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var enabled = false;
-        var http = new FakeHttp(request =>
-        {
-            var url = request.RequestUri!.AbsoluteUri;
-            if (url.EndsWith("/device/code", StringComparison.Ordinal))
-                return (HttpStatusCode.OK, """{"device_code":"secret","user_code":"ABCD","verification_url":"https://www.google.com/device","expires_in":600,"interval":1}""");
-            if (url.EndsWith("/token", StringComparison.Ordinal)) return (HttpStatusCode.OK, """{"access_token":"a","refresh_token":"r"}""");
-            if (!enabled) return (HttpStatusCode.Forbidden, """{"error":{"message":"YouTube Data API v3 is disabled"}}""");
-            return url.Contains("/subscriptions", StringComparison.Ordinal)
-                ? (HttpStatusCode.OK, """{"items":[{"snippet":{"title":"Creator","resourceId":{"channelId":"CHANNEL"}}}]}""".Replace("CHANNEL", Channel, StringComparison.Ordinal))
-                : (HttpStatusCode.OK, """{"items":[{"snippet":{"title":"Me"}}]}""");
-        });
-        var users = new UserStore(_folder);
-        var feeds = new CreatorFeeds(_folder, new FakeYtDlp(), NullLogger<CreatorFeeds>.Instance);
-        var google = new GoogleClient(new HttpClient(http), new GoogleAddresses("https://oauth.test", "https://api.test"));
-        var mine = new MyLibrary(users, feeds, new FakeYtDlp(), google, () => new GoogleApp("id", "secret"), () => 5, () => { }, () => now);
-
-        await mine.StartSignInAsync(User, default);
-        now = now.AddSeconds(2);
-        var error = await Assert.ThrowsAsync<GoogleError>(() => mine.PollSignInAsync(User, default));
-        Assert.Contains("YouTube Data API v3 is disabled", error.Message);
-        Assert.Contains("Refresh subscriptions", error.Message);
-        Assert.Equal("r", users.Get(User).Google!.RefreshToken);
-
-        enabled = true;
-        var after = await mine.RefreshSubscriptionsAsync(User, default);
-        Assert.Equal("Me", after.Google!.AccountName);
-        Assert.Single(after.Google.Subscriptions);
-    }
-
-    [Fact]
-    public async Task Google_sign_in_by_code_then_follow_and_disconnect()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var approved = false;
-        var http = new FakeHttp(request =>
-        {
-            var url = request.RequestUri!.AbsoluteUri;
-            if (url.EndsWith("/device/code", StringComparison.Ordinal))
-                return (HttpStatusCode.OK, """{"device_code":"secret","user_code":"ABCD-EFGH","verification_url":"https://www.google.com/device","expires_in":600,"interval":5}""");
-            if (url.EndsWith("/token", StringComparison.Ordinal))
-                return approved ? (HttpStatusCode.OK, """{"access_token":"a","refresh_token":"r"}""") : (HttpStatusCode.PreconditionRequired, """{"error":"authorization_pending"}""");
-            if (url.Contains("/subscriptions", StringComparison.Ordinal))
-                return (HttpStatusCode.OK, """{"items":[{"snippet":{"title":"Creator","resourceId":{"channelId":"CHANNEL"}}}]}""".Replace("CHANNEL", Channel, StringComparison.Ordinal));
-            return (HttpStatusCode.OK, """{"items":[{"snippet":{"title":"Me"}}]}""");
-        });
-        var users = new UserStore(_folder);
-        var feeds = new CreatorFeeds(_folder, new FakeYtDlp(), NullLogger<CreatorFeeds>.Instance);
-        var google = new GoogleClient(new HttpClient(http), new GoogleAddresses("https://oauth.test", "https://api.test"));
-        var mine = new MyLibrary(users, feeds, new FakeYtDlp(), google, () => new GoogleApp("id", "secret"), () => 5, () => { }, () => now);
-
-        var started = await mine.StartSignInAsync(User, default);
-        Assert.Equal("ABCD-EFGH", started.UserCode);
-        Assert.Equal(PollState.Pending, await mine.PollSignInAsync(User, default));
-        Assert.Single(http.Asked);   // not before Google's interval
-
-        now = now.AddSeconds(6);
-        Assert.Equal(PollState.Pending, await mine.PollSignInAsync(User, default));
-        approved = true;
-        now = now.AddSeconds(6);
-        Assert.Equal(PollState.Connected, await mine.PollSignInAsync(User, default));
-        Assert.Equal("Me", users.Get(User).Google!.AccountName);
-        Assert.Equal(PollState.Expired, await mine.PollSignInAsync(Guid.NewGuid(), default));
-
-        await Assert.ThrowsAsync<Refusal>(() => mine.FollowSubscriptionsAsync(User, ["UCnotsubscribedtoxxxxxxx"], default));
-        Assert.True((await mine.FollowSubscriptionsAsync(User, [Channel], default)).Follows(Channel));
-        var gone = await mine.DisconnectAsync(User, default);
-        Assert.Null(gone.Google);
-        Assert.Empty(gone.Creators);
-        Assert.Contains(http.Asked, u => u.EndsWith("/revoke", StringComparison.Ordinal));
-    }
 }
 
 public class AvailabilityTests

@@ -2,7 +2,6 @@ using System.Net;
 using System.Text.Json;
 using Jellyfin.Plugin.YouTube.Account;
 using Jellyfin.Plugin.YouTube.Downloads;
-using Jellyfin.Plugin.YouTube.Google;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.Streaming;
@@ -284,14 +283,11 @@ public sealed class DownloadServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task A_users_own_settings_stay_when_google_is_disconnected_and_search_can_be_blocked()
+    public async Task Search_can_be_blocked_for_one_user()
     {
         var users = new UserStore(_folder);
-        var library = new MyLibrary(users, new CreatorFeeds(_folder, _ytdlp, NullLogger<CreatorFeeds>.Instance), _ytdlp,
-            new GoogleClient(new HttpClient(new FakeHttp(_ => (HttpStatusCode.OK, "{}"))), GoogleAddresses.FromEnvironment()), () => null, () => 5, () => { });
         var own = new UserPreferences(SearchBlocked: true, MinQuality: 1080);
         await users.UpdateAsync(User, d => d with { Preferences = own }, default);
-        Assert.Equal(own, (await library.DisconnectAsync(User, default)).Preferences);
         Assert.Equal(own, new UserStore(_folder).Get(User).Preferences);
         Assert.Contains(User, users.All().Keys);
 

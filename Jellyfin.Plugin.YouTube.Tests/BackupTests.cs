@@ -63,7 +63,7 @@ public sealed class BackupTests : IDisposable
         }
 
         public Task Follow(Guid user, params string[] channels) => Users.UpdateAsync(user,
-            d => d with { Creators = [.. channels.Select(c => new Creator(c, "Creator " + c[^2..], null, false))] }, default);
+            d => d with { Creators = [.. channels.Select(c => new Creator(c, "Creator " + c[^2..], null))] }, default);
     }
 
     private Server New()
@@ -91,15 +91,9 @@ public sealed class BackupTests : IDisposable
         var alice = from.Add("alice");
         var settings = from.Current;
         settings.MaxHeight = 720;
-        settings.GoogleClientId = "client";
-        settings.GoogleClientSecret = "hush";
         from.Apply(settings);
         await from.Follow(alice, Channel);
-        await from.Users.UpdateAsync(alice, d => d with
-        {
-            Preferences = new UserPreferences(SearchBlocked: true, MinQuality: 480),
-            Google = new GoogleLink("refresh", "Alice", [new Subscription(Channel, "Creator", null)], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow),
-        }, default);
+        await from.Users.UpdateAsync(alice, d => d with { Preferences = new UserPreferences(SearchBlocked: true, MinQuality: 480) }, default);
         await from.Searches.UpdateAsync(alice, _ => new SearchData("cats", [new Video("dQw4w9WgXcQ", "Cats", 10, null, null, "https://i.ytimg.com/x.jpg")], []), default);
         from.Proxies.Add(new ProxyForm("one", "socks5", "proxy.example", 1080, "u", "p", true));
         from.Cookies.Add("account", Cookie("a"));
@@ -112,7 +106,7 @@ public sealed class BackupTests : IDisposable
     {
         var (from, _) = await Filled();
         var file = Json(from.Backup.Export(null, DateTimeOffset.UtcNow));
-        Assert.Equal([1, 1, 1, 1, 1, 1], from.Backup.Summary().Select(p => p.Count));
+        Assert.Equal([1, 1, 1, 1, 1], from.Backup.Summary().Select(p => p.Count));
 
         var to = New();
         var alice = to.Add("Alice");   // another id
@@ -125,15 +119,13 @@ public sealed class BackupTests : IDisposable
 
         var done = await to.Backup.ImportAsync(file, null, replace: false, dryRun: false, default);
         Assert.Equal((1, 0, 0, 0), Counts(done, "users"));
-        Assert.Equal((1, 0, 0, 0), Counts(done, "signins"));
         Assert.Equal((1, 0, 0, 0), Counts(done, "proxies"));
         Assert.Equal((1, 0, 0, 0), Counts(done, "cookies"));
         Assert.Equal((0, 1, 0, 0), Counts(done, "secret"));
         Assert.Contains(done.Warnings, w => w.Contains("new id"));
-        Assert.DoesNotContain(done.Warnings, w => w.Contains("another Google client"));   // it came with the settings
-        Assert.Equal((720, "client", "hush"), (to.Current.MaxHeight, to.Current.GoogleClientId, to.Current.GoogleClientSecret));
+        Assert.Equal(720, to.Current.MaxHeight);
         var data = to.Users.Get(alice);
-        Assert.Equal((Channel, 480, "refresh"), (data.Creators.Single().ChannelId, data.Preferences!.MinQuality!.Value, data.Google!.RefreshToken));
+        Assert.Equal((Channel, 480), (data.Creators.Single().ChannelId, data.Preferences!.MinQuality!.Value));
         Assert.Equal("cats", to.Searches.Get(alice).Query);
         Assert.Equal("socks5://u:p@proxy.example:1080", to.Proxies.All().Single().Url);
         Assert.Equal(from.Cookies.All().Single().Text, to.Cookies.All().Single().Text);
@@ -161,7 +153,6 @@ public sealed class BackupTests : IDisposable
         Assert.Equal((0, 1, 0, 0), Counts(kept, "users"));
         Assert.Equal([OtherChannel, Channel], to.Users.Get(alice).Creators.Select(c => c.ChannelId));
         Assert.Equal(1080, to.Users.Get(alice).Preferences!.MinQuality);
-        Assert.Null(to.Users.Get(alice).Google);
 
         await to.Backup.ImportAsync(file, Backup.Chosen("users"), replace: true, dryRun: false, default);
         Assert.Equal([Channel], to.Users.Get(alice).Creators.Select(c => c.ChannelId));
@@ -184,7 +175,7 @@ public sealed class BackupTests : IDisposable
         var file = Json(from.Backup.Export(null, DateTimeOffset.UtcNow));
         var to = New();
         to.Add("bob");
-        var alone = await to.Backup.ImportAsync(file, Backup.Chosen("users,signins"), false, false, default);
+        var alone = await to.Backup.ImportAsync(file, Backup.Chosen("users"), false, false, default);
         Assert.Equal((0, 0, 0, 1), Counts(alone, "users"));
         Assert.Contains("no user of that name", Part(alone, "users").Messages.Single());
 
@@ -205,17 +196,22 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
-    public async Task Sign_ins_without_their_client_are_warned_about_and_a_blank_client_replaces_nothing()
+    public async Task A_backup_of_before_Google_sign_in_was_taken_out_still_imports_without_it()
     {
         var (from, _) = await Filled();
+        var text = from.Backup.Export(null, DateTimeOffset.UtcNow);
+        var old = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+        old["Parts"]!.AsArray().Add("signins");
+        old["Settings"]!["google"] = System.Text.Json.Nodes.JsonNode.Parse("""{"GoogleClientId":"client","GoogleClientSecret":"hush"}""");
+        old["SignIns"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"Name":"alice","Google":{"RefreshToken":"refresh","Subscriptions":[]}}]""");
+
         var to = New();
         to.Add("alice");
-        var done = await to.Backup.ImportAsync(Json(from.Backup.Export(Backup.Chosen("signins"), DateTimeOffset.UtcNow)), null, false, false, default);
-        Assert.Contains(done.Warnings, w => w.Contains("another Google client"));
-
-        var blank = Json(New().Backup.Export(Backup.Chosen("settings"), DateTimeOffset.UtcNow));
-        await from.Backup.ImportAsync(blank, null, true, false, default);
-        Assert.Equal(("client", "hush", 1080), (from.Current.GoogleClientId, from.Current.GoogleClientSecret, from.Current.MaxHeight));
+        var done = await to.Backup.ImportAsync(Json(old.ToJsonString()), null, replace: false, dryRun: false, default);
+        Assert.DoesNotContain(done.Parts, p => p.Id == "signins");
+        Assert.Equal(1, Part(done, "settings").Skipped);   // the client's settings, which this version has no use for
+        Assert.Equal(720, to.Current.MaxHeight);
+        Assert.DoesNotContain("refresh", string.Concat(Directory.EnumerateFiles(to.Folder.Root, "*", SearchOption.AllDirectories).Select(File.ReadAllText)));
     }
 
     [Theory]

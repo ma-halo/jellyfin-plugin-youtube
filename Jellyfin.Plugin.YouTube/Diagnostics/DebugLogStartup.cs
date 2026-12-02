@@ -32,7 +32,6 @@ public sealed class DebugLogStartup(IApplicationPaths paths, IUserManager users,
         return Task.CompletedTask;
     }
 
-    // never the Google client's secret
     private IEnumerable<string> Describe()
     {
         var c = Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -42,6 +41,6 @@ public sealed class DebugLogStartup(IApplicationPaths paths, IUserManager users,
         yield return $"downloads: allowed={c.AllowDownloads}, preferred={c.PreferDownload}, kept {c.DownloadKeepDays} day(s)";
         yield return $"checking videos in advance: on={c.CheckVideos}, {c.CheckIntervalSeconds}s apart";
         yield return $"search: on={c.EnableSearch}, {c.SearchResults} results; creators: {c.VideosPerCreator} videos each, at most {c.MaxCreatorsPerUser} per user, "
-            + $"checked every {c.LiveCheckMinutes} (live) and {c.VideoCheckMinutes} (videos) minutes; Google client set={c.GoogleClientId.Length > 0 && c.GoogleClientSecret.Length > 0}";
+            + $"checked every {c.LiveCheckMinutes} (live) and {c.VideoCheckMinutes} (videos) minutes";
     }
 }
