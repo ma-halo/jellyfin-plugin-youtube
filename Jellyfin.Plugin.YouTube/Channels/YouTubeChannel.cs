@@ -6,6 +6,7 @@ using Jellyfin.Plugin.YouTube.Access;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
+using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.Streaming;
 using Jellyfin.Plugin.YouTube.Youtube;
 using MediaBrowser.Controller;
@@ -17,21 +18,23 @@ using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.YouTube.Channels;
 
 /// <summary>
-/// The "YouTube" entry under Channels: for each user, a "Live now" folder and one folder per creator they follow, plus
-/// folders of what they searched for, watched and downloaded.
+/// The "YouTube" entry under Channels: for each user, a "Live now" folder, an "All videos" folder and one folder per
+/// creator they follow, plus folders of what they searched for, watched and downloaded.
 /// A recording is offered as one MP4 file with its subtitles, which most players take as it is, streamed or downloaded
 /// first (see <see cref="PlayPreparer"/>); a live stream as HLS, which Jellyfin repackages.
 /// </summary>
 public sealed class YouTubeChannel(
-    UserStore users, CreatorFeeds feeds, SearchStore searches, VideoCatalog catalog, UserScoping scoping, ItemSalt salt,
+    UserStore users, CreatorFeeds feeds, SearchStore searches, VideoCatalog catalog, UserScoping scoping, UserAccess access, ItemSalt salt,
     PlayPreparer preparer, DownloadStore downloads, Tickets tickets, IServerApplicationHost host, IMediaEncoder encoder,
-    IKeptItems kept, HistoryStore histories, History history, CheckStore checks, ILogger<YouTubeChannel> logger)
-    : IChannel, IHasCacheKey, IRequiresMediaInfoCallback, ISupportsLatestMedia
+    IKeptItems kept, HistoryStore histories, History history, CheckStore checks, Branding branding, IServiceProvider services,
+    ILogger<YouTubeChannel> logger)
+    : IChannel, IHasCacheKey, IRequiresMediaInfoCallback, ISupportsLatestMedia, ISupportsDelete
 {
     public const string ChannelName = "YouTube";
     public const string ProviderId = "YouTubeVideo";
@@ -50,7 +53,7 @@ public sealed class YouTubeChannel(
 
     public string Description => "The YouTube creators you follow";
 
-    public string DataVersion => "1";   // raise when the items change shape: Jellyfin then drops its cached listings
+    public string DataVersion => "3";   // raise when the items change shape: Jellyfin then drops its cached listings
 
     public string HomePageUrl => "https://www.youtube.com";
 
@@ -62,14 +65,15 @@ public sealed class YouTubeChannel(
         ContentTypes = [ChannelMediaContentType.Clip],
     };
 
-    public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var user) && user != Guid.Empty;
+    /// <summary>Jellyfin lists the channel only for the users it is enabled for: those the settings let in.</summary>
+    public bool IsEnabledFor(string userId) => Guid.TryParse(userId, out var user) && access.Allowed(user);
 
     public string? GetCacheKey(string? userId)
         => Guid.TryParse(userId, out var user)
             ? $"{user:N}-{Revisions()}-{users.Get(user).Creators.Sum(c => feeds.Revision(c.ChannelId))}"
             : $"{Revisions()}-{users.All().Values.SelectMany(u => u.Creators).Sum(c => feeds.Revision(c.ChannelId))}";
 
-    private string Revisions() => $"{users.Revision}-{searches.Revision}-{histories.Revision}-{downloads.Revision}";
+    private string Revisions() => $"{users.Revision}-{searches.Revision}-{histories.Revision}-{downloads.Revision}-{(LiveNow ? 1 : 0)}";
 
     public async Task<ChannelItemResult> GetChannelItems(InternalChannelItemQuery query, CancellationToken cancellationToken)
     {
@@ -98,7 +102,9 @@ public sealed class YouTubeChannel(
                 var creators = users.Get(owner).Creators;
                 if (creators.Count > 0)
                 {
-                    items.Add(Folder(new ItemId(ItemKind.LiveFolder, owner, "all"), "Live now", null));
+                    if (LiveNow) items.Add(Own(new ItemId(ItemKind.LiveFolder, owner, "all"), "Live now"));
+                    // lists nothing of its own: FolderViews shows the items of the creators' folders
+                    items.Add(Own(new ItemId(ItemKind.AllFolder, owner, ItemId.AllKey), "All videos"));
                     items.AddRange(creators.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
                         .Select(c => Folder(new ItemId(ItemKind.CreatorFolder, owner, c.ChannelId), c.Title, c.Thumbnail)));
                 }
@@ -106,14 +112,12 @@ public sealed class YouTubeChannel(
                 if (!unread.Contains(ItemKind.LibraryFolder))
                 {
                     if (history.Videos(owner, ItemId.WatchedKey).Count > 0)
-                        items.Add(Folder(new ItemId(ItemKind.LibraryFolder, owner, ItemId.WatchedKey), "Recently watched", null));
+                        items.Add(Own(new ItemId(ItemKind.LibraryFolder, owner, ItemId.WatchedKey), "Recently watched"));
                     if (history.Videos(owner, ItemId.DownloadedKey).Count > 0)
-                        items.Add(Folder(new ItemId(ItemKind.LibraryFolder, owner, ItemId.DownloadedKey), "Downloaded", null));
+                        items.Add(Own(new ItemId(ItemKind.LibraryFolder, owner, ItemId.DownloadedKey), "Downloaded"));
                 }
 
-                var search = searches.Get(owner);
-                if (search.Saved.Count > 0) items.Add(Folder(new ItemId(ItemKind.SearchFolder, owner, ItemId.SavedKey), "Search results", null));
-                if (search.Found.Count > 0) items.Add(Folder(new ItemId(ItemKind.SearchFolder, owner, ItemId.FoundKey), "Found by search", null));
+                if (!searches.Get(owner).IsEmpty) items.Add(Own(new ItemId(ItemKind.SearchFolder, owner, ItemId.RecentKey), "Recent searches"));
             }
         }
         else if (ItemId.Parse(query.FolderId) is { } folder)
@@ -131,7 +135,7 @@ public sealed class YouTubeChannel(
             else if (folder.Kind == ItemKind.LiveFolder)
             {
                 // from what the last check found: listing must not wait for every creator
-                items.AddRange(creators.SelectMany(c => (feeds.Peek(c.ChannelId)?.Live ?? []).Select(v => Followed(folder.Owner, v, c))));
+                if (LiveNow) items.AddRange(creators.SelectMany(c => (feeds.Peek(c.ChannelId)?.Live ?? []).Select(v => Followed(folder.Owner, v, c))));
             }
             else if (folder.Kind == ItemKind.CreatorFolder && creators.FirstOrDefault(c => c.ChannelId == folder.Key) is { } creator)
             {
@@ -148,14 +152,17 @@ public sealed class YouTubeChannel(
                     ? Result(folder.Owner, k.Kind, k.Video)
                     : Media(new ItemId(ItemKind.Recording, folder.Owner, k.Video.Id), k.Video, k.Video.Channel, k.Video.Published?.UtcDateTime)));
             }
-            else if (folder.Kind == ItemKind.SearchFolder)
+            else if (folder.Kind == ItemKind.SearchFolder && folder.Key == ItemId.RecentKey)
             {
                 // from what is stored: nothing is searched while Jellyfin waits for a listing
-                var search = searches.Get(folder.Owner);
-                if (folder.Key == ItemId.SavedKey)
-                    items.AddRange(search.Saved.Select(v => Result(folder.Owner, ItemKind.SearchResult, v)));
-                else if (folder.Key == ItemId.FoundKey)
-                    items.AddRange(search.Found.Select(s => Result(folder.Owner, ItemKind.FoundResult, s.Video)));
+                items.AddRange(searches.Get(folder.Owner).Searches
+                    .Select(s => Folder(new ItemId(ItemKind.SearchTerm, folder.Owner, s.Key), s.Term, s.Videos.FirstOrDefault()?.Thumbnail)));
+            }
+            else if (folder.Kind == ItemKind.SearchTerm && searches.Get(folder.Owner).Of(folder.Key) is { } search)
+            {
+                // only what no other folder lists; the rest of the search's videos are shown here too (see FolderViews)
+                var homes = history.Homes(folder.Owner);
+                items.AddRange(search.Videos.Where(v => homes.GetValueOrDefault(v.Id) == folder).Select(v => Result(folder.Owner, ItemKind.FoundResult, v)));
             }
         }
 
@@ -173,11 +180,24 @@ public sealed class YouTubeChannel(
     private HashSet<ItemKind> Unread(Guid owner)
     {
         var unread = new HashSet<ItemKind>();
-        if (users.Damaged(owner).HasFlag(UserParts.Creators)) unread.UnionWith([ItemKind.LiveFolder, ItemKind.CreatorFolder]);
-        if (searches.Damaged(owner)) unread.Add(ItemKind.SearchFolder);
+        if (users.Damaged(owner).HasFlag(UserParts.Creators)) unread.UnionWith([ItemKind.LiveFolder, ItemKind.CreatorFolder, ItemKind.AllFolder]);
+        if (searches.Damaged(owner)) unread.UnionWith([ItemKind.SearchFolder, ItemKind.SearchTerm]);
         // what these hold depends on all three
         if (unread.Count > 0 || histories.Damaged(owner)) unread.Add(ItemKind.LibraryFolder);
         return unread;
+    }
+
+    /// <summary>
+    /// The folder of one search is the only thing that can be deleted. Jellyfin offers it to those allowed to delete
+    /// media from this channel; Jellyfin Web has a button of ours for everybody else (see <c>hint.js</c>).
+    /// </summary>
+    public bool CanDelete(MediaBrowser.Controller.Entities.BaseItem item) => ItemId.Parse(item.ExternalId) is { Kind: ItemKind.SearchTerm };
+
+    public async Task DeleteItem(string id, CancellationToken cancellationToken)
+    {
+        if (ItemId.Parse(id) is not { Kind: ItemKind.SearchTerm } folder || !salt.Known || id != folder.External(salt.For(folder.Owner))) return;
+        // asked for late: the search service needs Jellyfin's channel manager, which is made with the channels
+        await services.GetRequiredService<SearchService>().ForgetAsync(folder.Owner, folder.Key, listed: false, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Jellyfin's "Latest" row is made from the items it knows, newest first; it asks the folders itself.</summary>
@@ -241,7 +261,7 @@ public sealed class YouTubeChannel(
             if (source.RunTimeTicks is > 0 and var ticks) source.Bitrate = (int)Math.Min(int.MaxValue, bytes * 8 / TimeSpan.FromTicks(ticks).TotalSeconds);
         }
 
-        var next = source.MediaStreams.Select(s => s.Index).DefaultIfEmpty(-1).Max() + 1;
+        var next = Math.Max(MediaInfoFilter.FirstSubtitleIndex, source.MediaStreams.Select(s => s.Index).DefaultIfEmpty(-1).Max() + 1);
         source.MediaStreams = [.. source.MediaStreams, .. (resolved?.Subtitles ?? []).Select((s, i) => new MediaStream
         {
             Type = MediaStreamType.Subtitle,
@@ -269,6 +289,8 @@ public sealed class YouTubeChannel(
         => Task.FromResult(new DynamicImageResponse { HasImage = false });
 
     public IEnumerable<ImageType> GetSupportedChannelImages() => [];
+
+    private static bool LiveNow => Plugin.Instance?.Configuration.ShowLiveNow ?? true;
 
     private static int Limit() => Math.Clamp(Plugin.Instance?.Configuration.VideosPerCreator ?? 30, 1, 200);
 
@@ -337,7 +359,8 @@ public sealed class YouTubeChannel(
             IsLiveStream = video.IsLive,
             RunTimeTicks = video.IsRecording ? TimeSpan.FromSeconds(video.Duration!.Value).Ticks : null,
             ImageUrl = video.Thumbnail,
-            Overview = by,
+            // the whole description once the video has been asked about, else what its listing said
+            Overview = Descriptions.Overview(checks.Get(video.Id)?.Description is { Length: > 0 } whole ? whole : video.Description),
             Studios = by is null ? [] : [by],
             PremiereDate = published,
             ProductionYear = published?.Year,
@@ -347,6 +370,9 @@ public sealed class YouTubeChannel(
             ProviderIds = new Dictionary<string, string> { [ProviderId] = video.Id },
         };
     }
+
+    /// <summary>One of the plugin's own folders, with its picture.</summary>
+    private ChannelItemInfo Own(ItemId id, string name) => Folder(id, name, Branding.PictureOf(id) is { } picture ? branding.Picture(picture) : null);
 
     private ChannelItemInfo Folder(ItemId id, string name, string? image) => new()
     {

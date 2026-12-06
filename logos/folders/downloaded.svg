@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d1d27"/><stop offset="1" stop-color="#0e0e13"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.62">
+      <stop offset="0" stop-color="#3ddc97" stop-opacity="0.38"/><stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="disc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ddc97"/><stop offset="1" stop-color="#0d8f6a"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <rect width="600" height="600" fill="url(#glow)"/>
+  <circle cx="300" cy="300" r="196" fill="none" stroke="#3ddc97" stroke-opacity="0.22" stroke-width="3"/>
+  <circle cx="300" cy="300" r="164" fill="url(#disc)"/>
+  <g fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M300 205 V335"/>
+    <path d="M247 285 L300 338 L353 285"/>
+    <path d="M215 355 V372 a22 22 0 0 0 22 22 H363 a22 22 0 0 0 22 -22 V355"/></g>
+</svg>

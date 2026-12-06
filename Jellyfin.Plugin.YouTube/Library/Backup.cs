@@ -320,8 +320,7 @@ public sealed class Backup(
 
     private static bool Sound(BackedUpUser user)
         => user.Creators?.All(c => c is { Title: not null } && YoutubeAddress.IsChannelId(c.ChannelId)) != false
-           && (user.Search is null || (user.Search.Saved?.All(v => v is { Id: not null, Title: not null }) == true
-                                       && user.Search.Found?.All(f => f?.Video is { Id: not null, Title: not null }) == true));
+           && user.Search?.Sound != false;
 
     private async Task ImportUsersAsync(Run run, CancellationToken cancellationToken)
     {
@@ -359,7 +358,8 @@ public sealed class Backup(
                 ? user.Creators ?? now.Creators
                 : [.. now.Creators, .. (user.Creators ?? []).Where(c => !now.Follows(c.ChannelId))];
             creators = creators.DistinctBy(c => c.ChannelId).ToList();
-            var results = user.Search is { } s && (run.Replace || search.IsEmpty) ? s : search;
+            // a backup of an earlier version holds them in that version's shape
+            var results = user.Search is { } s && (run.Replace || search.IsEmpty) ? s.Upgraded() : search;
 
             var writes = UserParts.None;
             if (!Equals(now.Preferences, preferences)) writes |= UserParts.Preferences;

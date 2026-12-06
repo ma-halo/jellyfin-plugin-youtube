@@ -10,28 +10,41 @@ public enum ItemKind
     Recording,
     Live,
     SearchFolder,
+
+    /// <summary>A result saved on the page by an earlier version; such items are no longer made.</summary>
     SearchResult,
+
+    /// <summary>A search result.</summary>
     FoundResult,
 
     /// <summary>"Recently watched" and "Downloaded".</summary>
     LibraryFolder,
+
+    /// <summary>"All videos": those of every creator the user follows.</summary>
+    AllFolder,
+
+    /// <summary>One search's folder under "Recent searches"; the key is of its term.</summary>
+    SearchTerm,
 }
 
 /// <summary>
 /// The external ids of our items. Each names its owner, so two users never share a database item, even for the same
 /// video: Jellyfin deletes from a folder whatever the asking user can see there and the new listing lacks. An id has
-/// one place (a creator's folder, Live now while live, or one of the two search folders), so listing one folder never
-/// takes an item out of another. Jellyfin keeps watch progress under this id.
+/// one place (a creator's folder, Live now while live, or the folder of the first search that has it), so listing one
+/// folder never takes an item out of another. Jellyfin keeps watch progress under this id.
 /// </summary>
 public sealed record ItemId(ItemKind Kind, Guid Owner, string Key)
 {
-    /// <summary>The keys of the search folders: results of the My YouTube page, and of Jellyfin's search box.</summary>
-    public const string SavedKey = "saved", FoundKey = "found";
+    /// <summary>The key of "Recent searches".</summary>
+    public const string RecentKey = "recent";
 
     /// <summary>The keys of the history folders.</summary>
     public const string WatchedKey = "watched", DownloadedKey = "downloaded";
 
-    private static readonly string[] Prefixes = ["ytlf", "ytcf", "ytv", "ytl", "ytsf", "ytsr", "ytfr", "ytmf"];
+    /// <summary>The key of the folder of all followed creators' videos.</summary>
+    public const string AllKey = "all";
+
+    private static readonly string[] Prefixes = ["ytlf", "ytcf", "ytv", "ytl", "ytsf", "ytsr", "ytfr", "ytmf", "ytaf", "ytst"];
 
     /// <summary>Something to play, not a folder.</summary>
     public bool IsVideo => Kind is ItemKind.Recording or ItemKind.Live or ItemKind.SearchResult or ItemKind.FoundResult;

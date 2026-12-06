@@ -13,12 +13,16 @@ public sealed class TransformationPayload
 }
 
 /// <summary>
-/// Adds our script to Jellyfin Web's page through the File Transformation plugin. It is found by reflection because
-/// Jellyfin loads each plugin in a load context of its own.
+/// Adds our scripts to Jellyfin Web: the account script to its page through the File Transformation plugin, and the
+/// folder pages' script through the JavaScript Injector plugin, which runs it for signed-in users only. Both are found by
+/// reflection because Jellyfin loads each plugin in a load context of its own.
 /// </summary>
-public sealed class WebInjection(ILogger<WebInjection> logger) : IHostedService
+public sealed class WebInjection(WebPlugins web, ILogger<WebInjection> logger) : IHostedService
 {
     private const string Script = "<script defer src=\"../YouTube/account.js\"></script>";
+    private const string FileTransformation = "Jellyfin.Plugin.FileTransformation";
+    private const string JavaScriptInjector = "Jellyfin.Plugin.JavaScriptInjector";
+    private const string PluginId = "fc085f5e-2939-46ac-9323-a90c81d7d5bf";
 
     public static string? TransformIndexHtml(TransformationPayload? payload)
     {
@@ -30,43 +34,89 @@ public sealed class WebInjection(ILogger<WebInjection> logger) : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            Register();
-        }
-        catch (Exception exception)   // an exception here would stop the server from starting
-        {
-            logger.LogError(exception, "YouTube could not register with File Transformation; Jellyfin Web stays unmodified");
-        }
-
+        web.AccountRegistered = Safely("File Transformation", RegisterAccount);
+        web.HintRegistered = Safely("JavaScript Injector", RegisterHint);
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private void Register()
+    /// <summary>Takes our script out of JavaScript Injector, which keeps it in its settings; for an uninstall.</summary>
+    public static void Unregister()
+        => Find(JavaScriptInjector, "UnregisterAllScriptsFromPlugin")?.Invoke(null, [PluginId]);
+
+    private bool Safely(string name, Func<bool> register)
     {
-        var register = AssemblyLoadContext.All.SelectMany(c => c.Assemblies)
-            .FirstOrDefault(a => a.GetName().Name == "Jellyfin.Plugin.FileTransformation")?
-            .GetType("Jellyfin.Plugin.FileTransformation.PluginInterface")?
-            .GetMethod("RegisterTransformation", BindingFlags.Public | BindingFlags.Static);
-        if (register is null)
+        try
+        {
+            return register();
+        }
+        catch (Exception exception)   // an exception here would stop the server from starting
+        {
+            logger.LogError(exception, "YouTube could not register with {Plugin}; Jellyfin Web goes without that script", name);
+            return false;
+        }
+    }
+
+    private bool RegisterAccount()
+    {
+        if (Find(FileTransformation, "RegisterTransformation") is not { } register)
         {
             logger.LogWarning("YouTube needs the File Transformation plugin to change Jellyfin Web");
-            return;
+            return false;
         }
 
-        var json = JsonSerializer.Serialize(new
+        register.Invoke(null, [Payload(register, new
         {
             id = new Guid("bb1746c4-9c9f-4197-b80f-834775f03361"),
             fileNamePattern = "index.html",
             callbackAssembly = GetType().Assembly.FullName,
             callbackClass = GetType().FullName,
             callbackMethod = nameof(TransformIndexHtml),
-        });
-        // The parameter is File Transformation's own JObject type, built with its Parse(string)
-        var payload = register.GetParameters()[0].ParameterType.GetMethod("Parse", [typeof(string)])!.Invoke(null, [json]);
-        register.Invoke(null, [payload]);
+        })]);
         logger.LogInformation("YouTube registered its index.html transformation");
+        return true;
     }
+
+    private bool RegisterHint()
+    {
+        if (Find(JavaScriptInjector, "RegisterScript") is not { } register)
+        {
+            logger.LogWarning("YouTube needs the JavaScript Injector plugin to show its hints in Jellyfin Web");
+            return false;
+        }
+
+        var taken = register.Invoke(null, [Payload(register, new
+        {
+            id = PluginId + "-hint",
+            name = "YouTube folder pages",
+            script = HintScript(),
+            enabled = true,
+            requiresAuthentication = true,
+            pluginId = PluginId,
+            pluginName = "YouTube",
+            pluginVersion = GetType().Assembly.GetName().Version?.ToString(),
+        })]) is true;
+        if (taken) logger.LogInformation("YouTube registered its script with JavaScript Injector");
+        else logger.LogWarning("JavaScript Injector did not take the YouTube script");
+        return taken;
+    }
+
+    public static string HintScript()
+    {
+        using var stream = typeof(WebInjection).Assembly.GetManifestResourceStream("YouTube.hint.js")
+            ?? throw new InvalidOperationException("hint.js is not in the plugin");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static MethodInfo? Find(string assembly, string method)
+        => AssemblyLoadContext.All.SelectMany(c => c.Assemblies)
+            .FirstOrDefault(a => a.GetName().Name == assembly)?
+            .GetType(assembly + ".PluginInterface")?
+            .GetMethod(method, BindingFlags.Public | BindingFlags.Static);
+
+    // The parameter is the other plugin's own JObject type, built with its Parse(string)
+    private static object Payload(MethodInfo register, object value)
+        => register.GetParameters()[0].ParameterType.GetMethod("Parse", [typeof(string)])!.Invoke(null, [JsonSerializer.Serialize(value)])!;
 }

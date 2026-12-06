@@ -14,11 +14,23 @@ public static class SearchTerms
     public static string? Prefixed(string? term)
     {
         var text = term?.TrimStart();
-        return text is not null && text.Length > Prefix.Length && text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-            && char.IsWhiteSpace(text[Prefix.Length])
-            ? Clean(text[Prefix.Length..])
-            : null;
+        if (text is null || text.Length <= Prefix.Length || !text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+            || !char.IsWhiteSpace(text[Prefix.Length]))
+        {
+            return null;
+        }
+
+        return Wanted(text[Prefix.Length..]);
     }
+
+    /// <summary>
+    /// What is asked for: a pasted address of a video or playlist as it is (also longer than words may be), otherwise
+    /// words as <see cref="Clean"/> leaves them. Null for neither, and for an address of anything else.
+    /// </summary>
+    public static string? Wanted(string? input)
+        => YoutubeAddress.IsLinkLike(input)
+            ? YoutubeAddress.Link(input) is null ? null : input!.Trim()
+            : Clean(input);
 
     /// <summary>One line of printable text with single spaces; null when too short or too long to search for.</summary>
     public static string? Clean(string? query)

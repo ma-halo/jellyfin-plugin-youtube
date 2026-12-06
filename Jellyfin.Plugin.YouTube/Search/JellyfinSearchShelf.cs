@@ -1,5 +1,6 @@
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
+using Jellyfin.Plugin.YouTube.Library;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -12,7 +13,9 @@ namespace Jellyfin.Plugin.YouTube.Search;
 /// folder; this asks for those listings.
 /// </summary>
 public sealed class JellyfinSearchShelf(
-    IChannelManager channels, ILibraryManager library, IUserManager users, IUserDataManager userData, ItemSalt salt) : ISearchShelf, IFolderShelf
+    IChannelManager channels, ILibraryManager library, IUserManager users, IUserDataManager userData, ItemSalt salt, SearchStore searches,
+    SortDefaults sorting)
+    : ISearchShelf, IFolderShelf
 {
     private Guid ChannelId => library.GetNewItemId("Channel " + YouTubeChannel.ChannelName, typeof(Channel));
 
@@ -38,14 +41,32 @@ public sealed class JellyfinSearchShelf(
     {
         if (users.GetUserById(user) is not { } account) return new HashSet<string>();
         return Owned(user, new InternalItemsQuery { ChannelIds = [ChannelId] })
-            .Where(x => x.Id.Kind == ItemKind.FoundResult
+            .Where(x => x.Id.Kind is ItemKind.FoundResult or ItemKind.SearchResult
                 && userData.GetUserData(account, x.Item) is { } data && (data.PlaybackPositionTicks > 0 || data.IsFavorite))
             .Select(x => x.Id.Key)
             .ToHashSet();
     }
 
-    public Task ListAsync(Guid user, string folderKey, CancellationToken cancellationToken)
-        => ListAsync(new ItemId(ItemKind.SearchFolder, user, folderKey), cancellationToken);
+    public (IReadOnlySet<string> Videos, IReadOnlySet<string> Folders) Favourites(Guid user)
+    {
+        var videos = new HashSet<string>(StringComparer.Ordinal);
+        var folders = new HashSet<string>(StringComparer.Ordinal);
+        if (!salt.Known || users.GetUserById(user) is not { } account) return (videos, folders);
+        var mine = salt.For(user);
+        foreach (var item in library.GetItemList(new InternalItemsQuery { ChannelIds = [ChannelId] }))
+        {
+            if (ItemId.Parse(item.ExternalId) is not { } id || id.Owner != user || item.ExternalId != id.External(mine)
+                || userData.GetUserData(account, item)?.IsFavorite != true)
+            {
+                continue;
+            }
+
+            if (id.IsVideo) videos.Add(id.Key);
+            else if (id.Kind == ItemKind.SearchTerm) folders.Add(id.Key);
+        }
+
+        return (videos, folders);
+    }
 
     public async Task ListAsync(ItemId id, CancellationToken cancellationToken)
     {
@@ -53,21 +74,44 @@ public sealed class JellyfinSearchShelf(
         var folder = Child(external);
         if (folder is null)
         {
-            await ListRootAsync(cancellationToken).ConfigureAwait(false);
+            // made by listing what it lies in
+            if (id.Kind == ItemKind.SearchTerm) await ListAsync(new ItemId(ItemKind.SearchFolder, id.Owner, ItemId.RecentKey), cancellationToken).ConfigureAwait(false);
+            else await ListRootAsync(cancellationToken).ConfigureAwait(false);
             folder = Child(external);
         }
 
         if (folder is null)
         {
-            DebugLog.Write("items", $"{DebugLog.User(id.Owner)}'s '{id.Key}' folder is not in the channel: nothing to list");
+            DebugLog.Write("items", $"{DebugLog.User(id.Owner)}'s {id.Kind} '{id.Key}' is not in the channel: nothing to list");
             return;
         }
 
         var listed = await channels.GetChannelItemsInternal(
             new InternalItemsQuery { ChannelIds = [ChannelId], Parent = folder }, new Progress<double>(), cancellationToken).ConfigureAwait(false);
         var fresh = await KeyAsync(listed.Items, cancellationToken).ConfigureAwait(false);
-        DebugLog.Write("items", $"listed {DebugLog.User(id.Owner)}'s '{id.Key}' folder: {listed.Items.Count} item(s), {fresh} new");
+        if (id.Kind == ItemKind.SearchFolder) await DateAsync(id.Owner, listed.Items, cancellationToken).ConfigureAwait(false);
+        DebugLog.Write("items", $"listed {DebugLog.User(id.Owner)}'s {id.Kind} '{id.Key}': {listed.Items.Count} item(s), {fresh} new");
     }
+
+    // dated when last searched, so that "Recent searches" shows the latest first, as every folder of ours sorts by date
+    private async Task DateAsync(Guid user, IReadOnlyList<BaseItem> folders, CancellationToken cancellationToken)
+    {
+        var data = searches.Get(user);
+        var playlists = folders.Where(f => ItemId.Parse(f.ExternalId) is { Kind: ItemKind.SearchTerm } t && data.Of(t.Key)?.IsPlaylist == true)
+            .Select(f => f.Id).ToHashSet();
+        sorting.Offer(user, folders.Select(f => f.Id).ToList(), playlists);
+        foreach (var item in folders)
+        {
+            if (ItemId.Parse(item.ExternalId) is not { Kind: ItemKind.SearchTerm } id || data.Of(id.Key) is not { } search) continue;
+            var at = search.At.UtcDateTime;
+            if (item.PremiereDate is { } now && Math.Abs((now - at).TotalSeconds) < 1) continue;
+            item.PremiereDate = at;
+            item.ProductionYear = at.Year;
+            await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public Guid? FolderId(ItemId folder) => salt.Known ? Child(folder.External(salt.For(folder.Owner)))?.Id : null;
 
     public IReadOnlyList<string> Inside(ItemId folder)
         => salt.Known && Child(folder.External(salt.For(folder.Owner))) is { } found
@@ -86,6 +130,7 @@ public sealed class JellyfinSearchShelf(
         foreach (var item in fresh)
         {
             item.PresentationUniqueKey = item.CreatePresentationUniqueKey();
+            if (string.IsNullOrEmpty(item.Tagline)) item.Tagline = item.Studios.FirstOrDefault();
             await item.UpdateToRepositoryAsync(ItemUpdateType.None, cancellationToken).ConfigureAwait(false);
         }
 
@@ -100,8 +145,9 @@ public sealed class JellyfinSearchShelf(
             new InternalItemsQuery { ChannelIds = [ChannelId] }, new Progress<double>(), cancellationToken).ConfigureAwait(false);
     }
 
+    // anywhere in the channel: the folders of searches lie in "Recent searches"
     private Folder? Child(string external)
-        => library.GetItemList(new InternalItemsQuery { ChannelIds = [ChannelId], ParentId = ChannelId })
+        => library.GetItemList(new InternalItemsQuery { ChannelIds = [ChannelId], IncludeItemTypes = [Jellyfin.Data.Enums.BaseItemKind.Folder] })
             .OfType<Folder>().FirstOrDefault(f => f.ExternalId == external);
 
     /// <summary>Of the items asked for, those that are this user's videos.</summary>

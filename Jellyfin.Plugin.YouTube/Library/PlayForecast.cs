@@ -44,6 +44,13 @@ public static class PlayForecast
             return new Expected(Playing.Unknown, check.RetryAt is null ? $"Could not be checked: {why}" : $"Not checked yet, will be tried again: {why}");
         }
 
+        // what a download would give, as far as the settings let it
+        var take = check.Downloads is { } all ? wanted.Downloads.Pick(all, quality, wanted.Codecs) : null;
+        var barred = take is null && check.Downloads is { Count: > 0 };
+        if (take is not null) quality = Math.Min(quality, take.Quality);
+        if (download(quality) is { } smaller)
+            return new Expected(Playing.Downloaded, $"Downloaded: plays from this server ({smaller.Quality}p)");
+
         var codecs = Codecs.InMp4(wanted.Codecs);
         var usable = check.Sound is null ? [] : files.Where(f => codecs.Contains(f.Codec)).ToList();
         // as yt-dlp picks: the largest up to the limit, else the smallest above it; H.264 where two are alike
@@ -52,11 +59,12 @@ public static class PlayForecast
         var shown = pick ?? files.OrderByDescending(f => f.Quality).FirstOrDefault();
         var tested = pick is not null && check.Test is { } test && test.Codec == pick.Codec && test.Quality == pick.Quality ? test : null;
 
-        if (!wanted.AllowDownloads)
+        if (!wanted.AllowDownloads || barred)
         {
+            var why = wanted.AllowDownloads ? "the download settings allow none of its formats" : "downloading is off";
             return pick is not null && wanted.DirectPlay && tested?.Works != false
-                ? new Expected(Playing.Streams, $"Can be streamed: {pick.Quality}p {Name(pick.Codec)} (downloading is off)", pick)
-                : new Expected(Playing.Repackaged, "Streamed as HLS, repackaged by Jellyfin (downloading is off)", shown);
+                ? new Expected(Playing.Streams, $"Can be streamed: {pick.Quality}p {Name(pick.Codec)} ({why})", pick)
+                : new Expected(Playing.Repackaged, $"Streamed as HLS, repackaged by Jellyfin ({why})", shown);
         }
 
         if (wanted.PreferDownload) return new Expected(Playing.Download, "Downloads before playing: downloading is preferred", shown);

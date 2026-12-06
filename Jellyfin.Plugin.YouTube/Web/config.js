@@ -78,7 +78,7 @@ export default function (view) {
         for (const node of all('.yt-tab')) node.setAttribute('aria-selected', String(node.dataset.tab === name));
         for (const node of all('.yt-panel')) node.classList.toggle('is-active', node.dataset.panel === name);
         // only the tabs with settings have something to save
-        dock.classList.toggle('is-shown', ['playback', 'downloads', 'library'].includes(name) || dock.classList.contains('is-dirty'));
+        dock.classList.toggle('is-shown', ['playback', 'downloads', 'library', 'users'].includes(name) || dock.classList.contains('is-dirty'));
         clearTimeout(timer);
         damaged();
         if (name === 'overview') status();
@@ -153,7 +153,36 @@ export default function (view) {
 
     const stat = (name, text) => { $('[data-stat="' + name + '"]').textContent = text; };
 
+    // the plugins that put our scripts into Jellyfin Web: installed, active, and holding our script
+    function showWebPlugins(list) {
+        const box = $('.ytWebPlugins');
+        box.textContent = '';
+        for (const plugin of list) {
+            const line = element('div', box, null, 'yt-row');
+            line.dataset.plugin = plugin.name;
+            const label = element('div', line, null, 'yt-label');
+            element('b', label, plugin.name + (plugin.version ? ' ' + plugin.version : ''));
+            element('span', label, plugin.purpose);
+            if (plugin.state === 'missing') {
+                element('span', label, 'Add this repository under Dashboard → Plugins, install the plugin and restart Jellyfin: ')
+                    .appendChild(document.createElement('code')).textContent = plugin.repository;
+            } else if (plugin.state === 'inactive') {
+                element('span', label, plugin.status === 'Restart' ? 'Restart Jellyfin to start it.'
+                    : 'Jellyfin does not run it (' + plugin.status + '). See Dashboard → Plugins, then restart Jellyfin.');
+            } else if (plugin.state === 'unregistered') {
+                element('span', label, 'It runs, but did not take the YouTube script when the server started. Restart Jellyfin; if this stays, see the server log.');
+            }
+            const words = { ok: 'Active', missing: 'Not installed', inactive: 'Not active', unregistered: 'Not connected' };
+            element('span', line, words[plugin.state], 'yt-badge ' + (plugin.state === 'ok' ? 'is-on' : 'is-off'));
+        }
+        $('.ytWebMissing').hidden = list.every(plugin => plugin.state === 'ok');
+    }
+
+    let takenNames = [];   // other plugins' collections: ours cannot be called the same
+
     function showStatus(state) {
+        takenNames = state.takenNames || [];
+        showWebPlugins(state.web);
         for (const [name, tool] of [['ytdlp', state.ytDlp], ['deno', state.deno]]) {
             stat(name, tool.path ? tool.version || 'Does not run' : 'Not installed');
             stat(name + '-where', tool.path ? (tool.installed ? 'Installed by this plugin' : tool.path) : '');
@@ -335,17 +364,14 @@ export default function (view) {
         try {
             const query = new URLSearchParams();
             query.set('parts', parts.join(','));
-            const response = await fetch(ApiClient.getUrl('YouTube/admin/backup?' + query));
-            const body = await response.text();
-            if (!response.ok) {
-                let detail = '';
-                try {
-                    detail = JSON.parse(body).detail || '';
-                } catch (_error) {
-                    detail = '';
-                }
-                throw new Error(detail || 'The request failed: see the server log.');
+            // through ApiClient, which signs the request: a plain fetch is refused
+            const response = await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('YouTube/admin/backup?' + query) })
+                .catch(failed => failed);
+            if (!response?.ok) {
+                const answer = await response?.json?.().catch(() => null);
+                throw new Error(answer?.detail || 'The request failed: see the server log.');
             }
+            const body = await response.text();
             const blob = new Blob([body], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const download = document.createElement('a');
@@ -433,18 +459,161 @@ export default function (view) {
             }
         }
         qualityNote();
+        pathNote();
+        liveNote();
         dirty(false);
+        if (tab === 'users') users();   // who is let in shows for the setting just read
     }
 
     view.querySelector('.youTubeForm').addEventListener('input', event => {
         if (event.target.dataset.setting) {
             dirty(true);
             qualityNote();
+            pathNote();
+            liveNote();
         }
+    });
+
+    /** Without "Live now" nothing is checked for live streams, so how often is not asked. */
+    function liveNote() {
+        $('#ytLive').disabled = !$('#ytLiveNow').checked;
+    }
+
+    // ── the download folder ─────────────────────────────────────────────
+
+    const pathField = $('#ytDownloadPath');
+
+    /** Says the folder is needed, while downloading is allowed. */
+    function pathNote() {
+        const needed = $('#ytAllowDownloads').checked;
+        $('.ytPathRequired').textContent = needed ? '(required)' : '';
+        pathField.required = needed;
+        if (pathField.value.trim() || !needed) $('.ytPathProblem').textContent = '';
+    }
+
+    /** Why a folder cannot be used for downloads (null: it can). Jellyfin's own check, which writes a file to it and removes it. */
+    async function pathProblem(path) {
+        try {
+            await ApiClient.ajax({
+                type: 'POST', url: ApiClient.getUrl('Environment/ValidatePath'), contentType: 'application/json',
+                data: JSON.stringify({ Path: path, ValidateWritable: true }),
+            });
+            return null;
+        } catch (response) {
+            return response?.status === 404 ? 'That folder does not exist on the server.' : 'The server cannot write to that folder.';
+        }
+    }
+
+    const folders = $('.ytBrowser');
+    let here = '';
+
+    const listFolders = async path => ApiClient.getJSON(ApiClient.getUrl('Environment/DirectoryContents', { path, includeDirectories: true, includeFiles: false }));
+
+    /** Shows the folders inside one folder ('' lists where the server's folders begin: the drives, or the root). */
+    async function openFolder(path) {
+        const list = $('.ytBrowserList');
+        const note = $('.ytBrowserNote');
+        note.textContent = '';
+        let entries;
+        try {
+            entries = path ? await listFolders(path) : await ApiClient.getJSON(ApiClient.getUrl('Environment/Drives'));
+        } catch {
+            note.textContent = 'That folder cannot be read.';
+            return;
+        }
+        here = path;
+        $('.ytBrowserHere').textContent = path || 'The server';
+        $('.ytBrowserChoose').disabled = !path;
+        list.textContent = '';
+        if (path) {
+            const parent = await ApiClient.getJSON(ApiClient.getUrl('Environment/ParentPath', { path })).catch(() => null);
+            const up = element('button', list);
+            up.type = 'button';
+            icon(up, 'arrow_upward');
+            up.appendChild(document.createTextNode('Up'));
+            up.addEventListener('click', () => openFolder(parent || ''));
+        }
+        // folders whose name begins with a dot are the system's or the plugin's own working places
+        const shown = entries.filter(e => (e.Type === 'Directory' || !path) && !(e.Name || '').startsWith('.'));
+        for (const entry of shown) {
+            const row = element('button', list);
+            row.type = 'button';
+            icon(row, 'folder');
+            row.appendChild(document.createTextNode(entry.Name || entry.Path));
+            row.addEventListener('click', () => openFolder(entry.Path));
+        }
+
+        if (!shown.length) element('div', list, 'No folders in here.', 'yt-empty');
+        list.scrollTop = 0;
+    }
+
+    function closeFolders() {
+        folders.classList.remove('is-open');
+        pathField.focus();
+    }
+
+    /** The folder typed, or the nearest one above it that exists. */
+    async function startFolder(path) {
+        for (let at = path; at;) {
+            try {
+                await listFolders(at);
+                return at;
+            } catch {
+                at = await ApiClient.getJSON(ApiClient.getUrl('Environment/ParentPath', { path: at })).catch(() => null);
+            }
+        }
+
+        return '';
+    }
+
+    $('.ytBrowse').addEventListener('click', async () => {
+        folders.classList.add('is-open');
+        await openFolder(await startFolder(pathField.value.trim() || '/'));
+    });
+    $('.ytBrowserClose').addEventListener('click', closeFolders);
+    folders.addEventListener('click', event => {
+        if (event.target === folders) closeFolders();
+    });
+    folders.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            closeFolders();
+        }
+    });
+    $('.ytBrowserChoose').addEventListener('click', async () => {
+        const problem = await pathProblem(here);
+        if (problem) {
+            $('.ytBrowserNote').textContent = problem;
+            return;
+        }
+        pathField.value = here;
+        pathField.dispatchEvent(new Event('input', { bubbles: true }));
+        closeFolders();
     });
 
     $('.youTubeForm').addEventListener('submit', async event => {
         event.preventDefault();
+        const path = pathField.value.trim();
+        if ($('#ytAllowDownloads').checked) {
+            // needed while downloading is allowed, and a folder the server can write to
+            const problem = path ? await pathProblem(path) : 'Choose the folder to keep downloaded videos in, or switch downloading off.';
+            if (problem) {
+                $('.ytPathProblem').textContent = problem;
+                show('downloads');
+                pathField.focus();
+                return;
+            }
+        }
+
+        $('.ytPathProblem').textContent = '';
+        const wantedName = $('#ytCollectionName').value.trim();
+        const taken = takenNames.find(name => name.toLowerCase() === wantedName.toLowerCase());
+        $('.ytNameProblem').textContent = taken ? 'Another collection is already called ' + taken + ': choose another name.' : '';
+        if (taken) {
+            show('overview');
+            $('#ytCollectionName').focus();
+            return;
+        }
         Dashboard.showLoadingMsg();
         const config = await ApiClient.getPluginConfiguration(ID);
         for (const field of all('[data-setting]')) {
@@ -701,7 +870,8 @@ export default function (view) {
             return;
         }
         box.textContent = '';
-        const rows = table(box, ['User', 'Creators', 'Search', 'Playback', '']);
+        const selected = $('#ytUserAccess').value === 'Selected';
+        const rows = table(box, ['User', 'Access', 'Creators', 'Search', 'Playback', '']);
         for (const user of list) {
             const row = element('tr', rows);
             row.dataset.user = user.name;
@@ -709,6 +879,18 @@ export default function (view) {
             element('span', name, user.name.slice(0, 1), 'yt-avatar');
             element('span', name, user.name);
             if (user.damaged) element('span', name, 'Damaged file', 'yt-badge is-off ytUserDamaged');
+            const access = element('td', row);
+            if (selected) {
+                const toggle = element('label', access, null, 'yt-switch');
+                const granted = element('input', toggle, null, 'ytUserAccessToggle');
+                granted.type = 'checkbox';
+                granted.checked = user.accessGranted;
+                granted.setAttribute('aria-label', user.name + ' may use YouTube');
+                element('i', toggle);
+                granted.addEventListener('change', () => grant(user, granted));
+            } else {
+                element('span', access, 'All users', 'yt-badge is-on');
+            }
             element('td', row, String(user.creators));
             const search = element('td', row);
             element('span', search, user.searchBlocked ? 'Blocked' : 'Allowed', 'yt-badge ' + (user.searchBlocked ? 'is-off' : 'is-on'));
@@ -720,6 +902,22 @@ export default function (view) {
             button(element('td', row, null, 'is-end'), 'Edit', 'edit', () => edit(user.id), 'is-primary ytEdit');
         }
     }
+
+    /** Lets a user in, or keeps them out; it takes effect at once, as the other changes in the table do. */
+    async function grant(user, toggle) {
+        toggle.disabled = true;
+        try {
+            await api('PUT', 'users/' + user.id + '/access', { Allowed: toggle.checked });
+            user.accessGranted = toggle.checked;
+        } catch (error) {
+            toggle.checked = !toggle.checked;
+            window.alert(error.message);
+        }
+        toggle.disabled = false;
+    }
+
+    // the table shows who is let in only while the server lets in selected users
+    $('#ytUserAccess').addEventListener('change', () => { if (tab === 'users') users(); });
 
     // ── connection: proxies and cookies ─────────────────────────────────
 
@@ -1105,6 +1303,7 @@ export default function (view) {
         clearTimeout(timer);
         clearTimeout(typing);
         editor.classList.remove('is-open');
+        folders.classList.remove('is-open');
         editing = null;
     });
 }

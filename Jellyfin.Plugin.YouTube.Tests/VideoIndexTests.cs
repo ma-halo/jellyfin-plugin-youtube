@@ -36,10 +36,11 @@ public sealed class VideoIndexTests : IDisposable
         foreach (var user in new[] { Alice, Gone })
             await users.UpdateAsync(user, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default);
         var searches = new SearchStore(folder);
-        await searches.UpdateAsync(Bob, _ => new SearchData("q", [Recording(Found, 3, "Someone"), Recording(New, 1, "Creator")], []), default);
+        await searches.UpdateAsync(Bob, d => d.Record("q", [Recording(Found, 3, "Someone"), Recording(New, 1, "Creator")], () => new HashSet<string>(), DateTimeOffset.UtcNow), default);
         var checks = new CheckStore(folder);
         var store = new DownloadStore(folder);
-        var downloader = new Downloader(_ytdlp, store, NullLogger<Downloader>.Instance, _ => 100_000_000_000);
+        var downloader = new Downloader(_ytdlp, store, NullLogger<Downloader>.Instance, _ => 100_000_000_000,
+            (_, _) => Task.FromResult(FakeStreams.Files(1080)));
         var index = new VideoIndex(
             users, new CreatorFeeds(folder, _ytdlp, NullLogger<CreatorFeeds>.Instance), searches, checks, store, downloader,
             () => new PlayPreferences(720, false, true, 1080, true, [Codecs.H264]),
@@ -91,7 +92,7 @@ public sealed class VideoIndexTests : IDisposable
         Assert.Equal(480, job.Quality);   // no better than YouTube has it
         Assert.Equal(Downloading.Running, made.Index.Download(New).State);
         // a player that joins and gives up does not stop it
-        var player = made.Downloader.Join(New, "t", 360, 1080, [Codecs.H264], Alice);
+        var player = made.Downloader.Join(New, "t", new DownloadWish(360, DownloadRules.Any, [Codecs.H264]), Alice);
         made.Downloader.Leave(player, Alice);
         Assert.Same(job, player);
         Assert.False(job.Result.IsCompleted);

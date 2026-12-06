@@ -3,17 +3,19 @@
 Follow YouTube creators inside Jellyfin. Everything runs on the Jellyfin server with its own copy of yt-dlp: no
 companion service. Proof of concept.
 
-- **Channels → YouTube**, different for each user: a "Live now" folder, one folder per followed creator,
+- **Channels → YouTube**, different for each user: a "Live now" folder, **All videos**, one folder per followed creator,
   **Recently watched** and **Downloaded**, plus Jellyfin's own "Latest" row. Nobody else can browse, search or stream
   them.
 - **Newest first**: every folder lists the latest release first until the viewer picks another order.
 - **Recordings play like films**: full length, seek anywhere, resume where you left off. Most players take them as they
   are (no repackaging), and only the part being watched is fetched. A video that cannot be streamed that way is
   **downloaded first**, with a progress bar in the web player.
-- **Subtitles** to pick in the player: the video's own, YouTube's automatic ones, and translations.
+- **Subtitles** to pick on a video's page and in the player: the video's own, YouTube's automatic ones, and translations.
+- **Download** a video that is on the server from Jellyfin Web, to the device.
 - **Live streams** play from the live edge.
-- **Follow** a creator by `@name` or address.
-- **Search** all of YouTube, from Jellyfin's search box (`yt cats`) or the user's YouTube page.
+- **Follow** creators: search for channels, type an `@name` or paste an address, or press **Follow channel** on a video.
+  A user who follows nobody is told where to do that (Jellyfin Web).
+- **Search** all of YouTube, from Jellyfin's search box (`yt cats`) or the box on a YouTube folder.
 - **Release dates** in full under cards and on a video's page (Jellyfin Web).
 
 ## Needs
@@ -21,11 +23,13 @@ companion service. Proof of concept.
 - Jellyfin 12.4 on Linux (built for Windows and macOS releases of yt-dlp too, not tried there).
 - The [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) plugin, for the
   entry in each user's settings.
+- The [JavaScript Injector](https://github.com/n00bcodr/Jellyfin-JavaScript-Injector) plugin, for the hint to users who
+  follow nobody.
 - Outbound HTTPS to YouTube, and to GitHub if the plugin installs yt-dlp.
 
 ## Set up
 
-1. Build, and copy `build/Jellyfin.Plugin.YouTube.dll` into `plugins/YouTube_0.1.0.0/`; restart Jellyfin.
+1. Build, and copy `build/Jellyfin.Plugin.YouTube.dll` into `plugins/YouTube_1.1.0.0/`; restart Jellyfin.
 2. Dashboard → Plugins → YouTube → **Install or update yt-dlp**. This downloads yt-dlp and Deno (the JavaScript runtime
    yt-dlp wants for YouTube) from their GitHub releases into Jellyfin's data folder. A daily scheduled task keeps
    them current. To use your own copy instead, put `yt-dlp` on the PATH or set `YTPLUGIN_YTDLP`.
@@ -42,9 +46,18 @@ earlier import as before, without their sign-ins and Google settings.
 ## Settings
 
 Dashboard → Plugins → YouTube: **Overview**, **Videos** (see below), **Playback** (preferred minimum and largest quality, formats that play
-without transcoding, checking in advance), **Downloads** (allow, prefer over streaming, days to keep; what is stored), **Connection**
-(cookies and proxies, see below), **Creators & Search**, and **Users**: a table of users whose **Edit** button manages
-their creators, search permission and own playback settings.
+without transcoding, checking in advance), **Downloads** (allow, the folder to keep them in, prefer over streaming, days to keep; what is stored), **Connection**
+(cookies and proxies, see below), **Creators & Search**, and **Users**: **Allow access to** (see below) and a table of
+users whose **Edit** button manages their creators, search permission and own playback settings.
+
+### Who may use the plugin
+
+**Users → Allow access to** is **All users** (the default) or **Selected users**. With *Selected users* only the users
+switched on in the table's **Access** column may use YouTube; the switches take effect at once, the setting itself when
+saved. A user who is not let in does not see the YouTube channel, or the YouTube entry in their own settings, and
+cannot open its items, follow creators or search (nothing is sent to YouTube for them). What they followed stays
+stored, and is back when they are let in. Administrators are not exempt: switch yourself on too. Should the settings
+file for this be damaged, the server acts as if *Selected users* were chosen until it is restored or deleted.
 
 ### The Videos tab
 
@@ -59,10 +72,41 @@ user, download state and media info. For each:
   server's quality and formats, needs "Allow downloading", carries on without anybody waiting, and is removed like any
   other when nobody watches it for the set number of days. Why one failed is remembered until the server restarts.
 
-**Download from a video's page.** In Jellyfin Web, administrators have a download button beside Play on every recording:
-it downloads the video to the server at once, whether or not it could be streamed, at the quality the item's owner
-wants. The button shows the progress, then that the video is there (with its quality and size). It needs "Allow
-downloading" too. Stopping or deleting a download is done on the Videos tab.
+**Download from a video's page.** In Jellyfin Web, administrators have a download button beside Play on every recording.
+
+- **Pressing it** lists what the video can be downloaded as under the download settings: quality, format (H.264, VP9 or
+  AV1), frame rate and about how large the file will be. **Automatic**, at the top, names the one it would take. A
+  format not ticked under "Plays without transcoding" is marked, and so is how many the settings leave out.
+- Every download is an MP4 file, as it is what Jellyfin plays: there is no audio-only download and no other container.
+- There is one file for each quality: picking another of a quality that is there (another format or frame rate)
+  replaces it. Plays use the largest copy that is at least as good as the viewer wants, whatever its format.
+- **While it downloads** the button shows the progress. Pressing it opens **Close** and **Stop**. Stopping keeps the
+  copies already on the server; anybody waiting to play that download gets the video streamed, where it can be.
+- **When a copy is there** the button says so (quality and size) and still opens the list, to add another.
+
+It needs "Allow downloading". Deleting a download is done on the Videos tab.
+
+### What may be downloaded
+
+Settings → **Downloads → What may be downloaded**, for every download: those a play makes and those picked by hand.
+
+| Setting | Usual value | |
+|---|---|---|
+| Largest resolution | 1080p | a preferred quality above it is lowered to it |
+| Frame rates | up to 60 | "up to 30" leaves out 50 and 60 |
+| Largest file (MB) | 0 (no limit) | picture and sound together; where the file that would be taken is larger, another format of that quality that fits is taken (even one that needs transcoding), else a smaller quality. A download whose size only shows once it starts is given up |
+| H.264, VP9, AV1 | all ticked | H.264 when none is |
+
+**Without a pick** the viewer's preferred quality (Playback tab, 720p at first) is taken, else the next larger, else
+the largest below. Among files of that quality: a format that plays without transcoding, then up to 30 frames, then
+not HDR, then H.264 before VP9 before AV1. So with the usual settings: **720p, H.264, 30 frames**.
+
+**Frame rates** are only what YouTube made. A video filmed at 25 or 30 has no other. For one filmed at 50 or 60 it
+usually has 720p both ways, 1080p and above only at 50 or 60, and 480p and below only at up to 30. So "up to 30" gives
+720p at most for such a video.
+
+Where the settings let no download be as good as the preferred quality, a copy or a stream need not be better than what
+they do let; where they let none at all, the video is streamed.
 
 ### Where things are stored
 
@@ -70,10 +114,10 @@ In `<Jellyfin data>/youtube-plugin`, as JSON files, one for each thing, so that 
 
 | File | Holds |
 |---|---|
-| `settings/<group>.json` | the server's settings: `playback`, `downloads`, `checks`, `creators`, `search`, `logging` |
+| `settings/<group>.json` | the server's settings: `display`, `playback`, `downloads`, `checks`, `creators`, `search`, `logging` |
 | `users/<user>/preferences.json`, `creators.json`, `search.json`, `history.json` | one user's settings, followed creators, search results, and what they watched and downloaded |
 | `proxies/<id>.json`, `cookies/<id>.json` | one proxy; one cookie set, cookies included |
-| `downloads/<video>.<quality>.json` | the note beside each downloaded video |
+| `<download folder>/<video>.<quality>.json` | the note beside each downloaded video (in the folder set under **Downloads**, by default `downloads/` here) |
 | `feeds/`, `checks/` | what can be fetched again: a damaged one is simply made anew |
 
 A save is on the disk before it takes the old file's place, so a power cut leaves the old file or the new one. Beside
@@ -103,6 +147,92 @@ Files of earlier versions (`proxies.json`, `cookies.json`, one file per user, `s
 file for the plugin) are split into these when the server starts, then removed; one that cannot be read stays and is
 listed. Going back to an earlier version would start it without these settings.
 
+## Web client plugins
+
+Dashboard → Plugins → YouTube → Overview → **Web client plugins** says for each of the two plugins whether it is
+installed, active, and took the plugin's script when the server started; a warning at the top appears when one did not.
+
+| Plugin | Repository to add under Dashboard → Plugins | Without it |
+|---|---|---|
+| File Transformation | `https://www.iamparadox.dev/jellyfin/plugins/manifest.json` | no **YouTube** entry in users' settings, and nothing else of the plugin in Jellyfin Web |
+| JavaScript Injector | `https://raw.githubusercontent.com/n00bcodr/jellyfin-plugins/main/manifest.json` | no search box, delete button or hint on the YouTube folders |
+
+Restart Jellyfin after installing either: the scripts are registered when the server starts.
+
+**On the YouTube folders** (this folder and the user's folders in it) Jellyfin Web gets, above the list:
+
+- a **Search YouTube** box (switched off by Creators & Search → **Search box in the YouTube folder**, and absent for a
+  user who may not search). It makes the term's folder under "Recent searches" and opens it.
+- on **Recent searches**, a delete button on each search's card, beside "mark played" and "add to favourites" (see
+  [Searching](#searching)).
+- on a video's page, **Follow channel** beside the channel's name, or "Following".
+- **Manage Channels**, beside the search box: the dialog of the user's settings (below), without leaving the folder.
+
+### The user's YouTube dialog
+
+Opened from **YouTube** in a user's settings, or **Manage Channels** on a YouTube folder.
+
+- **Search channels** lists up to 15 channels matching the words, with subscribers, each with a **Follow** button.
+- `@name` follows that channel at once. If there is no such channel, the words without the `@` are searched for. (When
+  YouTube does not answer, the error is shown instead.) With search switched off for the user, only `@name` works.
+- A channel's address or id pasted there follows it too.
+- Below, the creators followed, each with **Remove**. Videos are searched for in the YouTube folders and in Jellyfin's
+  search box, not here.
+- **Delete all video searches** asks first: **Cancel**, **Keep favourited** (favourite videos and favourite search
+  folders stay) or **Delete all**.
+
+**The hint.** On the YouTube folder, a user who is let in and follows nobody sees "No channels followed", where to
+follow some, and an **Open Settings** button. It goes within seconds of following one. It is not shown while File
+Transformation is not working (there is then no entry to send them to) or while the user's list of creators is damaged.
+JavaScript Injector keeps the script in its own settings, listed there as "YouTube folder pages"; uninstalling this plugin
+removes it.
+
+## Live now
+
+Creators & Search → **Live now folder** (on by default). Off: the folder goes, "All videos" leaves live streams out, and
+the checks every few minutes for live streams stop. Each creator's Live tab is then read only as often as their videos,
+so streams that have finished still arrive. A live stream found by searching still plays.
+
+The settings page has its own link in the Dashboard's side menu, under **Plugins → YouTube**.
+
+## Scheduled tasks
+
+Dashboard → Scheduled Tasks → **YouTube**. Each can be run by hand, and shows when it last ran.
+
+| Task | Runs | Set by |
+|---|---|---|
+| **Check for New Videos** | every 60 minutes by default (at least 10) | Creators & Search → minutes between checks for new videos |
+| **Check for Live Streams** | every 10 minutes by default (at least 2) | → minutes between checks for live streams; never while **Live now folder** is off |
+| **Check Videos in Advance** | every 10 minutes, and after a check for new videos; works through what waits | Playback → checking in advance (off: no schedule), and the pause between videos |
+| **Remove Unwatched Downloads** | every hour | Downloads → days to keep (0: no schedule) |
+| **Update yt-dlp** | daily | the task alone |
+
+The plugin sets the tasks to match its settings **when Jellyfin starts and when settings are saved**: a schedule changed
+in the Dashboard lasts until then. For the two checks the interval is exactly the setting's. For the other two only on
+or off follows the settings, so another interval you give them stays.
+
+After a start, whatever is older than its interval is read once at once. A creator just followed is read right away.
+Looking after the folders (names, pictures, dates, descriptions) is not a task: it runs about every minute inside the
+plugin and makes no regular requests to YouTube.
+
+## Name and pictures
+
+Settings → Overview → **Collection → Name** sets what the collection is called in Jellyfin, for everyone (empty:
+YouTube; at most 80 characters). It is only the displayed name: the items, watch positions, favourites and users'
+channel permissions stay. It cannot be the name of another plugin's channel, which Jellyfin would then confuse it with.
+Users' settings entry stays **YouTube**.
+
+The collection and its **Live now**, **All videos**, **Recently watched**, **Downloaded** and **Recent searches**
+folders have their own pictures (drawn in `logos/folders/*.svg`; the PNGs in the plugin are in `Jellyfin.Plugin.YouTube/Images`). A picture
+you set yourself in Jellyfin ("Edit images") is left as it is. Both are applied within about a minute of a start or a
+save; an app may need a reload to show them.
+
+## All videos
+
+Beside the creators' folders: the videos of every creator the user follows in one list, newest release first. Live
+streams are included; having no release date, they come last ("Live now" is the place for them). It shows the same items as the creators' folders, so the watch position and favourites are the same in
+both. The first opening makes the items of creators whose folders nobody has opened, which takes a moment.
+
 ## Folders for every app
 
 Jellyfin calls the YouTube entry a "Channel" and the folders in it "ChannelFolderItem"; some apps (Wholphin on Android
@@ -110,7 +240,7 @@ TV) have no screen for those. The plugin therefore reports them to every app as 
 
 ## Recently watched and Downloaded
 
-Two folders beside the creators', each shown once it has something in it.
+Two folders, each shown once it has something in it.
 
 | Folder | Holds | A video leaves it |
 |---|---|---|
@@ -118,7 +248,7 @@ Two folders beside the creators', each shown once it has something in it.
 | **Downloaded** | videos downloaded **for that user**: because they played one that had to be downloaded first, or pressed a download button (administrators) | when the download is removed (by default after 7 days unwatched) |
 
 - They show the same items as the creator and search folders, so the watch position and favourites are the same
-  everywhere. A video that its creator's list or the search folders no longer hold stays here, and can still be played.
+  everywhere. A video that its creator's list or the searches no longer hold stays here, and can still be played.
 - A download somebody else made, which the user only played, is not under their Downloaded.
 - "Recently watched" starts with what Jellyfin knows was played before this feature. "Downloaded" starts empty: who
   asked for earlier downloads was not recorded.
@@ -127,7 +257,18 @@ Two folders beside the creators', each shown once it has something in it.
 
 ## Order of the folders
 
-Every folder (not the list of folders) shows the latest release first. Each app chooses its own order, so:
+In the YouTube folder the plugin's own come first, **Live now**, **All videos**, **Recently watched**, **Downloaded**,
+**Recent searches**, then the followed creators by name. The plugin does this with a **Sort title** (`!1` to `!5`) on
+its folders; one you change under "Edit metadata" is left as you set it.
+
+Jellyfin Web also gets **Image type: Logo** stored for each of these folders, the wide cards that show a video's
+picture whole. Like the sort order, it is only stored where the user has chosen nothing, and applies from the next
+load of the page. A playlist's folder is left in the playlist's order.
+
+**Recently watched** is the exception: "Date played, descending", the last played first. Where an earlier version had
+stored release date for it, that is changed once.
+
+Every other folder (not that list of folders) shows the latest release first. Each app chooses its own order, so:
 
 - **Jellyfin Web** (and the apps that show it) gets "Release date, descending" stored as the user's choice for each
   folder that has none; the sort menu shows it and any other can be picked. A folder that appeared since the page was
@@ -194,24 +335,62 @@ removes old files. Searches in Jellyfin that are not for YouTube are never logge
 
 ## Searching
 
-| Where | How | Results |
-|---|---|---|
-| Jellyfin's search box, any app | start with `yt` and a space: `yt cats` | in the **Videos** row, and in Channels → YouTube → **Found by search** |
-| Settings → YouTube (web) | the search box there | listed there, and in Channels → YouTube → **Search results** |
+| Where | How |
+|---|---|
+| Jellyfin's search box, any app | start with `yt` and a space: `yt cats` (the results are in the **Videos** row) |
+| A YouTube folder (web) | the **Search YouTube** box above the list; the term's folder opens |
 
-Videos and live streams are found, not channels or playlists. No Google account is needed: yt-dlp does the search
+Words find videos and live streams, not channels or playlists. No Google account is needed: yt-dlp does the search
 (about 2 s). Other searches in Jellyfin are not sent to YouTube and are not slowed down.
 
-- Jellyfin can only show things that exist in its database, so each result becomes an item first. That is what the two
-  folders hold. A normal library search also matches those items by title (the user's own only).
-- **Search results** holds the last search from the YouTube page; the next one replaces it.
-- **Found by search** keeps the newest 200 results of searches made in Jellyfin, plus up to 100 older ones that were
-  started or marked as a favourite. A removed video that is found again gets its watch position back.
-- A video that is in a followed creator's folder is shown from there. The same video in two different folders has a
-  watch position in each.
-- "Clear search results" empties both folders.
+### Pasting a YouTube address
+
+Either search also takes an address (in Jellyfin's search box: `yt https://youtu.be/…`).
+
+| Pasted | What happens |
+|---|---|
+| one video: `watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` | Jellyfin Web opens the video. If no creator or search of yours has it yet, it is added to **Recent searches → Pasted links** (the last 100) |
+| a playlist: `playlist?list=…`, or a video address with `&list=…` | a folder named after the playlist, in the playlist's order. Pasting it again brings it up to date |
+
+At most the first 200 videos of a playlist are taken, and private or deleted ones are left out. YouTube's endless mixes
+(`list=RD…`), "Watch later" and "Liked" are not taken as playlists: the video in the address is. Creators' addresses
+are not searched for; follow them in the user's YouTube dialog. A playlist is a copy made when pasted: it is not checked for new
+videos by itself.
+
+### Descriptions
+
+A video's YouTube description is its **Overview** in Jellyfin; the creator's name is above it as the **Tagline**. How
+much there is depends on what YouTube was asked:
+
+| Video | Overview |
+|---|---|
+| from a search | the first line or two (about 160 characters), as search results give it |
+| from a creator's or a playlist's list | none, as lists have no descriptions |
+| checked (followed creators' videos, in advance), played, opened in Media Info, or pasted by itself | the whole description |
+
+No extra question is asked of YouTube for this, except that videos checked by an earlier version are checked once more.
+A description appears within about a minute of being learnt. An overview you edit yourself is left as you wrote it.
+
+**Recent searches** has one folder per term, named as first typed (`yt Cats` makes **Cats**), the last searched first,
+with the first result's picture. Searching a term again brings its folder up to date.
+
+- Jellyfin can only show things that exist in its database, so each result becomes an item. A normal library search
+  also matches those items by title (the user's own only).
+- A video that several searches found is one item, with one watch position, shown in each of their folders. One that a
+  followed creator also has is shown from the creator's folder.
+- **Deleting** a search: in Jellyfin Web, every user, the bin that appears on its card under **Recent searches** (a
+  touch screen, which cannot hover, has **Delete this search** in the search's folder instead); or Jellyfin's own **Delete**
+  on the folder, which appears for users allowed to delete media from the YouTube channel (Dashboard → Users →
+  Profile → Allow media deletion from). What other searches or creators have stays, and watched videos stay in
+  "Recently watched". **Delete all video searches** is in the user's YouTube dialog.
+- 25 searches are kept; older ones go unless they hold a video that was started or marked as a favourite (up to 25
+  more). A term typed on within 20 seconds in Jellyfin's search box takes the place of the shorter one.
+- Search results are **not** checked in advance (see [Checking in advance](#checking-in-advance)): nothing is asked
+  about one until it is played, or somebody opens its Media Info or download choices.
 - The first `yt` search waits about 3 s: a moment for the typing to finish, YouTube, and Jellyfin making the items.
   The plugin's settings page switches search off or changes how many results it asks for.
+- Earlier versions kept two lists, "Search results" and "Found by search". Their videos become the folder of the term
+  searched on the page and one called **Earlier results**.
 
 ## How playback works
 
@@ -235,10 +414,21 @@ Live streams are always streamed. With downloading switched off, recordings are 
 **The wait.** For many videos YouTube names a time before which it refuses (403) the addresses it just handed out, a few
 seconds as if for an advertisement. The plugin waits it out, so such a video starts a few seconds later.
 
-**Downloads** are kept in `youtube-plugin/downloads`, shared between the users who play the same video, and removed when
+**Downloads** are kept in the folder set under Settings → Downloads, shared between the users who play the same video, and removed when
 nobody has watched them for the set number of days (default 7). Nothing is downloaded when less than 1 GB would stay
 free. The web player holds its play request back while the download runs and shows the progress, with a Cancel button.
 Other apps show their own loading spinner for up to 90 s; the download carries on, and playing again later finds it.
+
+**The download folder** is a setting, needed while downloading is allowed: type a path on the server or press **Browse…** to
+walk its folders. Saving checks that the server can write there. The plugin's own folder, the one filled in on a new
+server, is made when Jellyfin starts and again if the settings page finds it gone. It may be a folder with other things in it: only files
+named like the plugin's notes are read, only what they name is ever removed, and a download is made in a hidden folder
+inside it (`.youtube-plugin-partial`). Changing it does not move what was downloaded: those videos are not used any more
+and stay where they were. A server from before this setting keeps using its own folder, which is filled in. Moving a
+backup to another server brings the path along: set it again if it is not there.
+
+**Downloading to a device.** A video that is on the server is offered by Jellyfin Web's Download (in the video's ⋮ menu) to
+anybody allowed to download from this Jellyfin server and who has the video among their own: they get the MP4 file.
 
 **One file from two.** Above 360p YouTube keeps picture and sound in separate MP4 files. Both are fragmented, indexed,
 and hold no absolute positions, so the plugin presents them as one file (`Youtube/Mp4.cs`): a new header, then both
@@ -263,7 +453,11 @@ otherwise the video is downloaded and Jellyfin transcodes it.
 
 **Subtitles** are added as external tracks and fetched from YouTube only when one is picked; Jellyfin converts them for
 the player. Offered: every uploaded track, the automatic one for the language spoken, and translations into the
-languages on the settings page (default `en`). Live streams have none.
+languages on the settings page (default `en`). Live streams have none. The tracks are listed on the video's page once the
+video has been checked (see below; videos checked by an earlier version are asked about once more for this), and always
+when it plays. For them to be offered there, Jellyfin Web needs the video's source to be an ordinary one, not the
+"placeholder" every channel item has: it is given out as one when subtitles are listed. It does not depend on the item's
+type (Video or Movie).
 
 ## Checking in advance
 
@@ -273,10 +467,12 @@ that a play makes. The result is under **Media Info** in the video's menu, for e
 *Needs download: YouTube has no MP4 file in H.264*, with the files YouTube offers.
 
 - **Once.** What was found is kept in `youtube-plugin/checks`, one file per video, and the video is not asked about
-  again. What is stored is what YouTube offers, so the answer shown follows your current settings, and each user's own,
+  again. That includes everything it can be downloaded as, which the download list is made from. Videos checked by an
+  earlier version are asked about once more when that list or their Media Info is first opened. A list read within a day
+  of a video coming out is read again once it is an hour old, as YouTube adds qualities for a while. What is stored is what YouTube offers, so the answer shown follows your current settings, and each user's own,
   without asking again. Playing a video updates it.
-- **Removed with the video.** When no followed creator's feed and no user's search results list a video any more
-  (unfollowed, dropped off the creator's list, results replaced or cleared, user deleted), its check is deleted.
+- **Removed with the video.** When no followed creator's feed, search or history lists a video any more
+  (unfollowed, dropped off the creator's list, search deleted, user deleted), its check is deleted.
 - **Not a promise.** YouTube's addresses expire within hours, so playing still decides afresh. Search results are not
   checked in advance, only when played; live streams not at all.
 - **At once when asked.** Picking **Media Info** (Jellyfin Web) for a video that has not been checked checks it right
@@ -355,4 +551,5 @@ With web-restream's development server (`jellyfin_dev/`): `./jf youtube install`
 
 ## Interface other tools use
 
-The channel name `YouTube`, and `ProviderIds.YouTubeVideo` (the video id) on each item.
+The channel (`IChannel`) name `YouTube`, from which Jellyfin derives its id, and `ProviderIds.YouTubeVideo` (the video id)
+on each item. The name the channel's item is shown under is the **Collection** setting.

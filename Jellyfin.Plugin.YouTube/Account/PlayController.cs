@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jellyfin.Plugin.YouTube.Access;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Library;
@@ -21,7 +22,8 @@ public sealed record DatesRequest(string[]? Ids);
 [Authorize]
 [Route("YouTube/me/play")]
 public sealed class PlayController(
-    ILibraryManager library, VideoCatalog catalog, PlayPreparer preparer, ItemSalt salt, VideoChecker checker, CheckStore checks) : ControllerBase
+    ILibraryManager library, VideoCatalog catalog, PlayPreparer preparer, ItemSalt salt, VideoChecker checker, CheckStore checks, UserAccess access)
+    : ControllerBase
 {
     private const int MostDates = 200;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -79,7 +81,7 @@ public sealed class PlayController(
     /// <summary>The caller's recording behind an item; null for everything else.</summary>
     private (Guid User, Video Video, ItemKind Kind)? Own(Guid itemId)
     {
-        if (!Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var user) || user == Guid.Empty) return null;
+        if (!Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var user) || user == Guid.Empty || !access.Allowed(user)) return null;
         var external = library.GetItemById(itemId)?.ExternalId;
         // without the secret an item cannot be checked: the player goes on without the progress bar
         if (!salt.Known || ItemId.Parse(external) is not { IsVideo: true } id || id.Owner != user || external != id.External(salt.For(user))) return null;

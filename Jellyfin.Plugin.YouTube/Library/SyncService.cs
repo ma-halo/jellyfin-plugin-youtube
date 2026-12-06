@@ -2,9 +2,13 @@ using Jellyfin.Plugin.YouTube.Access;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
+using Jellyfin.Plugin.YouTube.Tasks;
+using Jellyfin.Plugin.YouTube.Youtube;
+using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.YtDlp;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -13,15 +17,17 @@ namespace Jellyfin.Plugin.YouTube.Library;
 /// <summary>
 /// Every minute, and when someone changes what they follow: brings the access rules up to date, re-reads the creators
 /// whose last look is old, renames and re-dates items whose title or release date changed (Jellyfin takes these from a
-/// listing only when it creates an item), and looks after the history folders and the folders' default order.
+/// listing only when it creates an item), and looks after the history folders, the folders' default order, and the collection's name and pictures.
 /// </summary>
 public sealed class SyncService(
     UserStore users, CreatorFeeds feeds, SearchStore searches, DownloadStore downloads, CheckStore checks, UserScoping scoping, Tools tools,
     IUserManager accounts, ILibraryManager library, HistoryStore histories, History history, FolderViews views, SortDefaults sorting,
-    IUserDataManager userData, ItemSalt salt, ILogger<SyncService> logger) : BackgroundService
+    IUserDataManager userData, ItemSalt salt, Branding branding, ISearchShelf shelf,
+    CreatorChecks reading, ITaskManager tasks, ILogger<SyncService> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
     private readonly SemaphoreSlim _wake = new(0, 1);
+    private bool _caughtUp, _scheduled;
 
     public void Wake()
     {
@@ -38,6 +44,8 @@ public sealed class SyncService(
     public async Task SyncAsync(CancellationToken cancellationToken)
     {
         await scoping.SyncAsync(cancellationToken).ConfigureAwait(false);
+        // first: somebody who just saved a new name is waiting to see it
+        await DressAsync(cancellationToken).ConfigureAwait(false);
 
         var everyone = users.All();
         var existing = accounts.GetUsers().Select(u => u.Id).ToHashSet();
@@ -57,8 +65,6 @@ public sealed class SyncService(
         }
 
         var settings = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        if (settings.DownloadKeepDays > 0 && downloads.Prune(TimeSpan.FromDays(settings.DownloadKeepDays)) is > 0 and var removed)
-            logger.LogInformation("removed {Count} downloaded video(s) not watched for {Days} days", removed, settings.DownloadKeepDays);
 
         // while somebody's list cannot be read, what it holds is not known: nothing is forgotten
         var unread = users.All().Keys.Any(u => users.Damaged(u).HasFlag(UserParts.Creators)) || searches.Owners().Any(searches.Damaged)
@@ -66,7 +72,17 @@ public sealed class SyncService(
         if (!unread && checks.Keep(Listed(users, feeds, searches, histories)) is > 0 and var forgotten)
             DebugLog.Write("check", $"forgot the checks of {forgotten} video(s) the plugin no longer lists");
 
-        if (tools.YtDlpPath is not null) await RefreshAsync(settings, everyone, existing, cancellationToken).ConfigureAwait(false);
+        // reading creators again is the scheduled tasks' work: here only after a start, and for one just followed
+        if (!_caughtUp && tools.YtDlpPath is not null)
+        {
+            await reading.CatchUpAsync(cancellationToken).ConfigureAwait(false);
+            _caughtUp = true;
+        }
+        else
+        {
+            await reading.FirstReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await KeepCurrentAsync(Math.Clamp(settings.VideosPerCreator, 1, 200), cancellationToken).ConfigureAwait(false);
         foreach (var user in users.All().Keys.Union(searches.Owners()).Union(histories.Owners()).Where(existing.Contains).ToList())
         {
@@ -81,17 +97,45 @@ public sealed class SyncService(
                 DebugLog.Write("sync", $"{DebugLog.User(user)}'s folders: {exception}");
             }
         }
+
+        // folders that have just come to exist (a first creator, a first search) get their place and picture at once.
+        // Without a change since the last listing, Jellyfin answers from what it kept.
+        await shelf.ListRootAsync(cancellationToken).ConfigureAwait(false);
+        await DressAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task RefreshAsync(
-        PluginConfiguration settings, IReadOnlyDictionary<Guid, UserData> everyone, HashSet<Guid> existing, CancellationToken cancellationToken)
+    /// <summary>Makes Jellyfin's scheduled tasks say what the settings say.</summary>
+    private void Schedule()
     {
-        var live = TimeSpan.FromMinutes(Math.Max(2, settings.LiveCheckMinutes));
-        var videos = TimeSpan.FromMinutes(Math.Max(10, settings.VideoCheckMinutes));
-        var followed = everyone.Where(u => existing.Contains(u.Key)).SelectMany(u => u.Value.Creators).Select(c => c.ChannelId).Distinct().ToList();
-        await Parallel.ForEachAsync(followed, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = cancellationToken },
-            async (channel, token) => await feeds.RefreshAsync(channel, videos, live, Math.Clamp(settings.VideosPerCreator, 1, 200), token).ConfigureAwait(false))
-            .ConfigureAwait(false);
+        try
+        {
+            var settings = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+            var first = !_scheduled;
+            _scheduled = Schedules.Apply(tasks, settings);
+            // Jellyfin runs a task for the first time an hour after it appears: too long to wait for "Live now"
+            if (first && _scheduled && settings.ShowLiveNow
+                && tasks.ScheduledTasks.First(t => t.ScheduledTask.Key == Schedules.LiveStreams).LastExecutionResult is null)
+            {
+                tasks.QueueIfNotRunning<LiveStreamsTask>();
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError(exception, "YouTube could not set its scheduled tasks");
+        }
+    }
+
+    private async Task DressAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await branding.ApplyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // a name or a picture is not worth the rest of the round
+            logger.LogError(exception, "YouTube could not set the collection's name and pictures");
+        }
     }
 
     /// <summary>One user's history folders, and the default order of all their folders.</summary>
@@ -117,10 +161,29 @@ public sealed class SyncService(
                 await views.RefreshAsync(new ItemId(ItemKind.LibraryFolder, user, key), cancellationToken).ConfigureAwait(false);
         }
 
-        // the user's folders are what lies directly in the channel
-        var folders = Items(user, ChannelId).Where(i => !i.Id.IsVideo).Select(i => i.Item.Id).ToList();
-        if (sorting.Offer(user, folders) is > 0 and var offered)
-            DebugLog.Write("sync", $"{DebugLog.User(user)}: {offered} folder(s) now sort by release date in Jellyfin Web");
+        await ListSearchesAsync(user, cancellationToken).ConfigureAwait(false);
+
+        // all the user's folders, also those inside "Recent searches"; not the YouTube folder itself, with its own order
+        var folders = Items(user, parent: null).Where(i => !i.Id.IsVideo).ToList();
+        var data = searches.Get(user);
+        var playlists = folders.Where(i => i.Id.Kind == ItemKind.SearchTerm && data.Of(i.Id.Key)?.IsPlaylist == true).Select(i => i.Item.Id).ToHashSet();
+        var watched = folders.Where(i => i.Id.Kind == ItemKind.LibraryFolder && i.Id.Key == ItemId.WatchedKey).Select(i => i.Item.Id).ToHashSet();
+        if (sorting.Offer(user, folders.Select(i => i.Item.Id).ToList(), playlists, watched) is > 0 and var offered)
+            DebugLog.Write("sync", $"{DebugLog.User(user)}: {offered} folder(s) given Jellyfin Web's default view");
+    }
+
+    /// <summary>
+    /// Makes the folders of searches that Jellyfin does not have: after an update that changed how they are kept, or
+    /// after a backup was brought in.
+    /// </summary>
+    private async Task ListSearchesAsync(Guid user, CancellationToken cancellationToken)
+    {
+        if (searches.Damaged(user)) return;
+        foreach (var search in searches.Get(user).Searches)
+        {
+            var folder = new ItemId(ItemKind.SearchTerm, user, search.Key);
+            if (shelf.FolderId(folder) is null) await shelf.ListAsync(folder, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private Guid ChannelId => library.GetNewItemId("Channel " + YouTubeChannel.ChannelName, typeof(MediaBrowser.Controller.Channels.Channel));
@@ -143,14 +206,22 @@ public sealed class SyncService(
     {
         var followed = users.All().Values.SelectMany(u => u.Creators).Select(c => c.ChannelId).Distinct()
             .Select(feeds.Peek).SelectMany(f => (f?.Videos ?? []).Concat(f?.Streams ?? []));
-        var found = searches.Owners().Select(searches.Get).SelectMany(s => s.Saved.Concat(s.Found.Select(f => f.Video)));
+        var found = searches.Owners().SelectMany(u => searches.Get(u).Videos);
         var remembered = histories?.Owners().SelectMany(u => histories.Get(u).All.Select(k => k.Video)) ?? [];
         return followed.Concat(found).Concat(remembered).Select(v => v.Id).ToHashSet(StringComparer.Ordinal);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (Plugin.Instance is { } plugin) plugin.ConfigurationChanged += (_, _) => Wake();
+        if (Plugin.Instance is { } plugin)
+        {
+            plugin.ConfigurationChanged += (_, _) =>
+            {
+                Schedule();
+                Wake();
+            };
+        }
+
         downloads.ClearTemporary();   // nothing is downloading yet: what is there was cut off by a restart
         try
         {
@@ -158,6 +229,8 @@ public sealed class SyncService(
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ConfigureAwait(false);
             while (!stoppingToken.IsCancellationRequested)
             {
+                // once after a start (when Jellyfin has the tasks), then only when settings are saved
+                if (!_scheduled) Schedule();
                 try
                 {
                     await SyncAsync(stoppingToken).ConfigureAwait(false);
@@ -217,8 +290,45 @@ public sealed class SyncService(
                     changed = true;
                 }
 
-                if (changed) await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                // the creator's name above, and the description once there is a better one than the item has
+                var creator = item.Studios.FirstOrDefault();
+                var snippet = searches.Get(owned.Key).Find(id.Key)?.Description;
+                var whole = checks.Get(id.Key)?.Description;
+                var overview = Descriptions.Overview(string.IsNullOrEmpty(whole) ? snippet : whole);
+                // earlier versions put the creator's name here: that goes also when there is no description
+                if ((overview is not null || (creator is not null && item.Overview == creator)) && overview != item.Overview
+                    && Descriptions.Replaceable(item.Overview, creator, snippet))
+                {
+                    item.Overview = overview;
+                    changed = true;
+                }
+
+                if (string.IsNullOrEmpty(item.Tagline) && creator is not null)
+                {
+                    item.Tagline = creator;
+                    changed = true;
+                }
+
+                if (changed) await SaveIfThereAsync(item, cancellationToken).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Saves an item that is still there. The list being gone through was taken a while ago, and meanwhile a search may
+    /// have been deleted or a folder listed anew: saving what went would bring it back, or fail for want of its folder.
+    /// </summary>
+    private async Task SaveIfThereAsync(BaseItem item, CancellationToken cancellationToken)
+    {
+        if (library.GetItemById(item.Id) is null) return;
+        try
+        {
+            await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // gone in the moment between, most likely: the others are not to wait for it
+            logger.LogWarning("YouTube could not update the item {Item}: {Reason}", item.Id, exception.Message);
         }
     }
 

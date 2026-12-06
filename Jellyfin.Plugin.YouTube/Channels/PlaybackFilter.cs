@@ -1,4 +1,5 @@
 using Jellyfin.Plugin.YouTube.Diagnostics;
+using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
@@ -22,7 +23,7 @@ namespace Jellyfin.Plugin.YouTube.Channels;
 /// it is, so Jellyfin repackages it (without re-encoding).
 /// </para>
 /// </summary>
-public sealed class PlaybackFilter(ILibraryManager library, PluginFolder folder) : IAsyncActionFilter
+public sealed class PlaybackFilter(ILibraryManager library, DownloadStore downloads) : IAsyncActionFilter
 {
     private const string Ours = "/YouTube/stream/";
 
@@ -41,7 +42,7 @@ public sealed class PlaybackFilter(ILibraryManager library, PluginFolder folder)
         DebugLog.Write("play", $"a player ({context.HttpContext.Request.Headers.UserAgent}) asks how to play item {id:N}{(repackaged ? ": not offered the file as it is (Firefox)" : string.Empty)}");
         var done = await next().ConfigureAwait(false);
         if (done.Result is ObjectResult { Value: PlaybackInfoResponse answer })
-            ForPlayers(answer, id, context.HttpContext.User.FindFirst("Jellyfin-Token")?.Value, folder.Downloads);
+            ForPlayers(answer, id, context.HttpContext.User.FindFirst("Jellyfin-Token")?.Value, downloads.Folder);
     }
 
     public static bool NeedsRepackaging(string userAgent) => userAgent.Contains("Firefox/", StringComparison.Ordinal);

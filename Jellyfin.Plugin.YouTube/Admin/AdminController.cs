@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.YouTube.Access;
 using Jellyfin.Plugin.YouTube.Account;
+using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
@@ -10,6 +12,7 @@ using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.Youtube;
 using Jellyfin.Plugin.YouTube.YtDlp;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +21,9 @@ namespace Jellyfin.Plugin.YouTube.Admin;
 
 /// <summary>What an administrator may set for one user; a null leaves the server's setting.</summary>
 public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? PreferDownload);
+
+/// <summary>Whether a user is among those let in while the server lets in only selected users.</summary>
+public sealed record UserAccessRequest(bool Allowed);
 
 /// <summary>
 /// For administrators: the state of yt-dlp and installing it, the downloaded videos, and each user's YouTube settings.
@@ -28,7 +34,7 @@ public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? Pre
 public sealed class AdminController(
     Tools tools, UserStore users, CreatorFeeds feeds, SyncService sync, IUserManager accounts, MyLibrary library,
     SearchStore searches, SearchService searching, DownloadStore downloads, Downloader downloader, ProxyStore proxies, CookieStore cookies,
-    DamagedFiles damaged)
+    DamagedFiles damaged, UserAccess access, WebPlugins web, IPluginManager plugins, Branding branding)
     : ControllerBase
 {
     private static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160, 4320];
@@ -39,6 +45,8 @@ public sealed class AdminController(
     {
         var everyone = users.All();
         var followed = everyone.Values.SelectMany(u => u.Creators).DistinctBy(c => c.ChannelId).ToList();
+        // the page that asks this saves the folder's name, and checks that it exists
+        downloads.MakeOwn();
         var stored = downloads.All();
         return Answer(new
         {
@@ -48,6 +56,8 @@ public sealed class AdminController(
             Users = everyone.Count(u => u.Value.Creators.Count > 0),
             Creators = followed.Count,
             Log = DebugLog.Today,
+            Web = web.Check(WebPlugins.Installed(plugins)),
+            TakenNames = branding.Taken(),
             Network = new
             {
                 Proxies = proxies.All().Count, ProxiesFailed = proxies.All().Count(p => p.Health.Failed),
@@ -118,11 +128,29 @@ public sealed class AdminController(
     public Task<ActionResult> Set(Guid userId, [FromBody] UserSettings wanted, CancellationToken cancellationToken) => For(userId, user =>
     {
         if (wanted.MinQuality is { } quality && !Qualities.Contains(quality)) throw new Refusal(422, "that is not one of the qualities offered");
-        var preferences = new UserPreferences(wanted.SearchBlocked, wanted.MinQuality, wanted.PreferDownload);
         DebugLog.Write("admin", $"settings for {DebugLog.User(user)}: search blocked={wanted.SearchBlocked}, minimum quality={wanted.MinQuality?.ToString(CultureInfo.InvariantCulture) ?? "server's"}, prefers download={wanted.PreferDownload?.ToString() ?? "server's"}");
-        return users.UpdateAsync(user,
-            data => data with { Preferences = preferences == UserPreferences.Default ? null : preferences }, cancellationToken);
+        // whether they are let in is set apart from these, and stays as it is
+        return users.UpdateAsync(user, data => data with
+        {
+            Preferences = Tidy((data.Preferences ?? UserPreferences.Default) with
+            {
+                SearchBlocked = wanted.SearchBlocked, MinQuality = wanted.MinQuality, PreferDownload = wanted.PreferDownload,
+            }),
+        }, cancellationToken);
     });
+
+    [HttpPut("users/{userId:guid}/access")]
+    public Task<ActionResult> SetAccess(Guid userId, [FromBody] UserAccessRequest wanted, CancellationToken cancellationToken) => For(userId, user =>
+    {
+        DebugLog.Write("admin", $"access for {DebugLog.User(user)}: {(wanted.Allowed ? "let in" : "not let in")} while only selected users are");
+        return users.UpdateAsync(user, data => data with
+        {
+            Preferences = Tidy((data.Preferences ?? UserPreferences.Default) with { AccessGranted = wanted.Allowed }),
+        }, cancellationToken);
+    });
+
+    /// <summary>Preferences that say nothing are not stored.</summary>
+    private static UserPreferences? Tidy(UserPreferences preferences) => preferences == UserPreferences.Default ? null : preferences;
 
     // ── downloads ───────────────────────────────────────────────────────────
 
@@ -155,7 +183,9 @@ public sealed class AdminController(
             Creators = data.Creators.Count,
             Damaged = users.Damaged(account.Id) != UserParts.None || searches.Damaged(account.Id),
             SearchBlocked = data.Preferences?.SearchBlocked == true,
-            SearchResults = search.Saved.Count + search.Found.Count,
+            Access = access.Everyone || data.Preferences?.AccessGranted == true,
+            AccessGranted = data.Preferences?.AccessGranted == true,
+            SearchResults = search.Videos.Select(v => v.Id).Distinct().Count(),
             data.Preferences?.MinQuality,
             data.Preferences?.PreferDownload,
             Following = !details ? null : data.Creators.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)

@@ -34,9 +34,10 @@ public sealed class LibraryKeptItems(IServiceProvider services) : IKeptItems
         => Under(Channel).Where(i => i is Folder && ItemId.Parse(i.ExternalId) is { IsVideo: false } id && (user == Guid.Empty || id.Owner == user))
             .Select(Again).ToList();
 
+    // videos, and the folders of searches inside "Recent searches"
     public IReadOnlyList<ChannelItemInfo> Inside(string folder)
-        => Under(Channel).FirstOrDefault(i => i.ExternalId == folder) is { } found
-            ? Under(found.Id).Where(i => ItemId.Parse(i.ExternalId) is { IsVideo: true }).Select(Again).ToList()
+        => Library.GetItemList(new InternalItemsQuery { ChannelIds = [Channel] }).FirstOrDefault(i => i.ExternalId == folder) is { } found
+            ? Under(found.Id).Where(i => ItemId.Parse(i.ExternalId) is not null).Select(Again).ToList()
             : [];
 
     // for an item it already has, Jellyfin takes little from the listing: what it does take is given back unchanged

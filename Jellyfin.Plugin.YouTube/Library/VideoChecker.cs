@@ -2,12 +2,11 @@ using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Network;
 using Jellyfin.Plugin.YouTube.Streaming;
 using Jellyfin.Plugin.YouTube.Youtube;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.YouTube.Library;
 
-public sealed record CheckSettings(bool Enabled, TimeSpan Between, int VideosPerCreator);
+public sealed record CheckSettings(bool Enabled, TimeSpan Between, int VideosPerCreator, bool LiveNow = true);
 
 /// <summary>
 /// Finds out in advance, for every recording in a followed creator's folder, whether it can be streamed or has to be
@@ -17,7 +16,7 @@ public sealed record CheckSettings(bool Enabled, TimeSpan Between, int VideosPer
 /// </summary>
 public sealed class VideoChecker(
     CheckStore checks, IStreamInspector streams, UserStore users, CreatorFeeds feeds, Func<CheckSettings> settings, Func<bool> ready,
-    ILogger<VideoChecker> logger, Func<DateTimeOffset>? clock = null) : BackgroundService
+    ILogger<VideoChecker> logger, Func<DateTimeOffset>? clock = null)
 {
     public static readonly TimeSpan Idle = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan Rest = TimeSpan.FromMinutes(30);
@@ -37,18 +36,19 @@ public sealed class VideoChecker(
         return users.All().Values.SelectMany(u => u.Creators).Select(c => c.ChannelId).Distinct()
             .SelectMany(channel => feeds.Peek(channel)?.Recordings.Take(limit) ?? [])
             .DistinctBy(v => v.Id)
-            .Where(v => checks.Get(v.Id) is not { } check || check.RetryAt <= now)
+            .Where(v => checks.Get(v.Id) is not { } check || check.RetryAt <= now || check.NeedsSubtitles || check.NeedsDescription)
             .OrderByDescending(v => v.Published ?? DateTimeOffset.MinValue)
             .ToList();
     }
 
     /// <summary>
-    /// Checks a video because somebody wants to see what is known of it, whether or not checking in advance is on.
-    /// Nothing is asked when that is known already, or while checking rests. Null when it is known now, else why not.
+    /// Checks a video because somebody wants to see what is known of it (its media info, or what it can be downloaded
+    /// as), whether or not checking in advance is on. Nothing is asked when that is known already, or while checking
+    /// rests. Null when it is known now, else why not.
     /// </summary>
     public async Task<string?> CheckNowAsync(Video video, CancellationToken cancellationToken)
     {
-        if (video.IsLive || checks.Get(video.Id)?.Files is not null) return null;
+        if (video.IsLive || checks.Get(video.Id) is { Files: not null, Subtitles: not null, Description: not null } known && known.KnowsDownloads(_clock())) return null;
         if (!ready()) return "yt-dlp is not installed yet";
         Task<Looked>? look;
         lock (_looking)
@@ -56,7 +56,7 @@ public sealed class VideoChecker(
             if (!_looking.TryGetValue(video.Id, out look))
             {
                 if (_restUntil > _clock()) return _restReason;
-                DebugLog.Write("check", $"{video.Id}: checking '{video.Title}' now: its media info was asked for");
+                DebugLog.Write("check", $"{video.Id}: checking '{video.Title}' now: somebody asked about it");
                 // not the asker's to cancel: others may be waiting for the same answer
                 look = Look(video, CancellationToken.None);
             }
@@ -123,29 +123,24 @@ public sealed class VideoChecker(
         }
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// Checks what is waiting, one video after another with the pause the settings ask for, until nothing waits or
+    /// checking rests. Run as a scheduled task.
+    /// </summary>
+    public async Task RunAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        try
+        // no more than wait now: whatever arrives meanwhile is for the next run
+        var most = settings().Enabled && ready() ? Due().Count : 0;
+        for (var done = 1; done <= most; done++)
         {
-            // after the first look at the creators
-            var wait = TimeSpan.FromSeconds(30);
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                await Task.Delay(wait, stoppingToken).ConfigureAwait(false);
-                try
-                {
-                    wait = await StepAsync(stoppingToken).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogError(exception, "checking a YouTube video failed");
-                    wait = Idle;
-                }
-            }
+            var wait = await StepAsync(cancellationToken).ConfigureAwait(false);
+            progress.Report(100.0 * done / most);
+            bool resting;
+            lock (_looking) resting = _restUntil > _clock();
+            if (resting || done == most || !settings().Enabled || !ready() || Due().Count == 0) break;
+            await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
-        {
-            // stopping
-        }
+
+        progress.Report(100);
     }
 }

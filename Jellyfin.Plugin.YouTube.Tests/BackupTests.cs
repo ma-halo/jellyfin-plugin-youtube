@@ -94,7 +94,8 @@ public sealed class BackupTests : IDisposable
         from.Apply(settings);
         await from.Follow(alice, Channel);
         await from.Users.UpdateAsync(alice, d => d with { Preferences = new UserPreferences(SearchBlocked: true, MinQuality: 480) }, default);
-        await from.Searches.UpdateAsync(alice, _ => new SearchData("cats", [new Video("dQw4w9WgXcQ", "Cats", 10, null, null, "https://i.ytimg.com/x.jpg")], []), default);
+        await from.Searches.UpdateAsync(alice, _ => new SearchData("cats", [new Library.Search(
+            "cats", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, [new Video("dQw4w9WgXcQ", "Cats", 10, null, null, "https://i.ytimg.com/x.jpg")])]), default);
         from.Proxies.Add(new ProxyForm("one", "socks5", "proxy.example", 1080, "u", "p", true));
         from.Cookies.Add("account", Cookie("a"));
         Assert.NotNull(from.Folder.Secret());

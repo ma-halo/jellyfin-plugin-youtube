@@ -12,7 +12,7 @@ public sealed class Refusal(int status, string message) : Exception(message)
 }
 
 /// <summary>What one user can do with their own list: follow creators by address.</summary>
-public sealed class MyLibrary(UserStore users, CreatorFeeds feeds, IYtDlp ytdlp, Func<int> limit, Action changed)
+public sealed class MyLibrary(UserStore users, CreatorFeeds feeds, IYtDlp ytdlp, Func<int> limit, Action changed, Func<bool>? live = null)
 {
     public int Limit => limit();
 
@@ -60,6 +60,66 @@ public sealed class MyLibrary(UserStore users, CreatorFeeds feeds, IYtDlp ytdlp,
         return result;
     }
 
+    /// <summary>How many channels a search for them shows.</summary>
+    public const int ChannelsShown = 15;
+
+    /// <summary>
+    /// What was typed into the search for channels. A handle ("@name") that names a channel follows it: <c>Added</c>.
+    /// So does a channel's address or id. Words, and a handle that names no channel, are searched for (without the "@")
+    /// if the user may search.
+    /// </summary>
+    public async Task<(string? Added, IReadOnlyList<ChannelHit> Channels)> FindAsync(
+        Guid user, string? typed, bool maySearch, CancellationToken cancellationToken)
+    {
+        var text = (typed ?? string.Empty).Trim();
+        if (YoutubeAddress.IsLinkLike(text) || YoutubeAddress.IsChannelId(text))
+        {
+            // an address says which channel is meant: what is wrong with it is said, not searched for
+            var held = users.Get(user).Creators.Select(c => c.ChannelId).ToHashSet();
+            var followed = await AddAsync(user, text, cancellationToken).ConfigureAwait(false);
+            return (followed.Creators.FirstOrDefault(c => !held.Contains(c.ChannelId))?.Title ?? "that channel", []);
+        }
+
+        if (text.StartsWith('@'))
+        {
+            if (!text.Any(char.IsWhiteSpace) && YoutubeAddress.Creator(text) is not null)
+            {
+                var before = users.Get(user).Creators.Select(c => c.ChannelId).ToHashSet();
+                try
+                {
+                    var after = await AddAsync(user, text, cancellationToken).ConfigureAwait(false);
+                    // followed already: said by name all the same
+                    var added = after.Creators.FirstOrDefault(c => !before.Contains(c.ChannelId))?.Title;
+                    return (added ?? text, []);
+                }
+                catch (Refusal refusal) when (refusal.Status == 422 && NotThere(refusal.Message))
+                {
+                    DebugLog.Write("creator", $"there is no channel {text}: searching for it instead");
+                }
+            }
+
+            text = text.TrimStart('@');
+        }
+
+        if (!maySearch) throw new Refusal(403, "search is switched off for you: follow a channel by its @name");
+        var query = SearchTerms.Clean(text) ?? throw new Refusal(422, $"search for {SearchTerms.MinLength} to {SearchTerms.MaxLength} characters");
+        try
+        {
+            var found = await ytdlp.SearchChannelsAsync(query, ChannelsShown, cancellationToken).ConfigureAwait(false);
+            return (null, found.Take(ChannelsShown).ToList());
+        }
+        catch (ToolError error)
+        {
+            throw new Refusal(502, error.Message);
+        }
+    }
+
+    // as opposed to YouTube not answering, a bot check or a bad proxy, which say nothing about the name
+    private static bool NotThere(string message)
+        => message.Contains("HTTP Error 404", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("no channel was found", StringComparison.OrdinalIgnoreCase);
+
     public async Task<UserData> RemoveAsync(Guid user, string channelId, CancellationToken cancellationToken)
     {
         DebugLog.Write("creator", $"{DebugLog.User(user)} no longer follows {channelId}");
@@ -74,7 +134,7 @@ public sealed class MyLibrary(UserStore users, CreatorFeeds feeds, IYtDlp ytdlp,
     {
         null => "Not read yet",
         { Complete: false, Error: { } error } => error,
-        { } feed when feed.Live.Any() => $"Live now · {feed.Recordings.Count()} videos",
+        { } feed when live?.Invoke() != false && feed.Live.Any() => $"Live now · {feed.Recordings.Count()} videos",
         { } feed => $"{feed.Recordings.Count()} videos",
     };
 }

@@ -66,14 +66,13 @@ public sealed class VideoIndex(
             foreach (var creator in data.Creators)
             {
                 if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
-                foreach (var video in feed.Live.Concat(feed.Recordings.Take(limit))) Add(video, creator.Title, user, follows: true, searched: false);
+                foreach (var video in (settings().LiveNow ? feed.Live : []).Concat(feed.Recordings.Take(limit))) Add(video, creator.Title, user, follows: true, searched: false);
             }
         }
 
         foreach (var user in searches.Owners().Where(existing.Contains))
         {
-            var search = searches.Get(user);
-            foreach (var video in search.Saved.Concat(search.Found.Select(f => f.Video))) Add(video, video.Channel, user, follows: false, searched: true);
+            foreach (var video in searches.Get(user).Videos) Add(video, video.Channel, user, follows: false, searched: true);
         }
 
         foreach (var user in history?.Owners().Where(existing.Contains) ?? [])
@@ -125,12 +124,25 @@ public sealed class VideoIndex(
     /// <summary>Downloads a listed recording as the server's settings say, whether or not anybody waits for it.</summary>
     public DownloadJob Fetch(Listed listed) => Fetch(listed.Video, server());
 
-    /// <summary>Downloads a recording at the quality these settings ask for, whether or not anybody waits for it.</summary>
+    /// <summary>Downloads a recording as these settings ask for, whether or not anybody waits for it.</summary>
     public DownloadJob Fetch(Video video, PlayPreferences wanted)
-    {
-        var quality = checks.Get(video.Id)?.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
-        return downloader.Keep(video.Id, video.Title, quality, wanted.MaxHeight, wanted.Codecs);
-    }
+        => downloader.Keep(video.Id, video.Title, new DownloadWish(Wanted(video.Id, wanted), wanted.Downloads, wanted.Codecs));
+
+    /// <summary>The quality these settings ask of a video: no better than it has.</summary>
+    public int Wanted(string videoId, PlayPreferences wanted)
+        => checks.Get(videoId)?.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
+
+    /// <summary>Downloads exactly the file somebody picked.</summary>
+    public DownloadJob Fetch(Video video, DownloadOption picked, PlayPreferences wanted)
+        => downloader.Keep(video.Id, video.Title, new DownloadWish(picked.Quality, wanted.Downloads, wanted.Codecs, picked));
+
+    /// <summary>
+    /// Whether this quality, format and kind of frame rate of a video is on the server. A copy whose frame rate was not
+    /// noted counts for either.
+    /// </summary>
+    public bool Has(string videoId, DownloadOption option)
+        => downloads.All().Any(d => d.VideoId == videoId && d.Quality == option.Quality && Codecs.Family(d.Codec) == option.Codec
+            && (d.Fps is not { } fps || fps > DownloadOption.StandardFps == option.HighFps));
 
     public bool DownloadsAllowed => server().AllowDownloads;
 }

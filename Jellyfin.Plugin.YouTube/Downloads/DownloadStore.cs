@@ -1,17 +1,23 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Youtube;
 
 namespace Jellyfin.Plugin.YouTube.Downloads;
 
-/// <summary>One downloaded video. <c>Quality</c> is the picture's shorter side, as in "1080p".</summary>
+/// <summary>One downloaded video. <c>Quality</c> is the picture's shorter side, as in "1080p"; <c>Fps</c> is null where it was not noted.</summary>
 public sealed record LocalVideo(
-    string VideoId, int Quality, string? Codec, long Size, string? Title, DateTimeOffset DownloadedAt, DateTimeOffset UsedAt);
+    string VideoId, int Quality, string? Codec, long Size, string? Title, DateTimeOffset DownloadedAt, DateTimeOffset UsedAt, int? Fps = null);
 
 /// <summary>
-/// The downloaded videos, in <c>youtube-plugin/downloads</c>: for each an MP4 file and a note about it. They are public
-/// videos, shared by everyone who plays them; who may play one is decided by the items, as for streams.
+/// The downloaded videos, in the folder the administrator chose (else <c>youtube-plugin/downloads</c>): for each an MP4
+/// file and a note about it. They are public videos, shared by everyone who plays them; who may play one is decided by
+/// the items, as for streams.
+/// <para>
+/// The folder may hold other things: only files named like our notes are read, and only what the notes name is ever
+/// deleted. A download is made in a folder of its own inside it, whose name starts with a dot.
+/// </para>
 /// </summary>
 public sealed class DownloadStore
 {
@@ -19,29 +25,72 @@ public sealed class DownloadStore
     private static readonly TimeSpan Noted = TimeSpan.FromMinutes(1);
 
     private readonly PluginFolder _files;
-    private readonly string _folder;
+    private static readonly Regex NoteName = new(@"^[A-Za-z0-9_-]{11}\.\d{1,5}\.json$", RegexOptions.CultureInvariant);
+    private readonly Func<string?> _configured;
+    private string _loadedFrom = string.Empty;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Lock _changing = new();
     private Dictionary<(string Video, int Quality), LocalVideo>? _videos;
 
-    public DownloadStore(PluginFolder folder, Func<DateTimeOffset>? clock = null)
+    public DownloadStore(PluginFolder folder, Func<DateTimeOffset>? clock = null, Func<string?>? configured = null)
     {
         _files = folder;
-        _folder = folder.Downloads;
+        _configured = configured ?? (() => null);
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
     private long _revision = DateTimeOffset.UtcNow.ToUnixTimeSeconds();   // starting at the clock: no cache key repeats after a restart
 
-    public string Folder => _folder;
+    /// <summary>Where downloads are kept: the folder chosen in the settings, else the plugin's own.</summary>
+    public string Folder => _configured() is { Length: > 0 } chosen && Path.IsPathRooted(chosen) ? Path.GetFullPath(chosen) : _files.Downloads;
+
+    /// <summary>Makes the plugin's own download folder; a failure shows when something is downloaded.</summary>
+    public static void Make(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            DebugLog.Write("download", $"the folder {folder} could not be made: {error.Message}");
+        }
+    }
+
+    /// <summary>Makes the plugin's own folder again if it is the one in use and has gone.</summary>
+    public void MakeOwn()
+    {
+        if (Folder == _files.Downloads) Make(Folder);
+    }
+
+    /// <summary>
+    /// Null when videos can be downloaded into the folder, else why not: it is made if need be, and a file is written
+    /// to it and removed.
+    /// </summary>
+    public string? Problem()
+    {
+        var folder = Folder;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var probe = Path.Combine(folder, ".youtube-plugin-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return $"the download folder {folder} cannot be written to: {error.Message}";
+        }
+    }
 
     /// <summary>Changes when a download appears or is removed.</summary>
     public long Revision => Interlocked.Read(ref _revision);
 
-    private string Temporary => Path.Combine(_folder, "partial");
+    private string Temporary => Path.Combine(Folder, ".youtube-plugin-partial");
 
     private string Base(string videoId, int quality) => YoutubeAddress.IsVideoId(videoId)
-        ? Path.Combine(_folder, videoId + "." + quality.ToString(CultureInfo.InvariantCulture))
+        ? Path.Combine(Folder, videoId + "." + quality.ToString(CultureInfo.InvariantCulture))
         : throw new ArgumentException("not a video id", nameof(videoId));
 
     public string FileOf(LocalVideo video) => Base(video.VideoId, video.Quality) + ".mp4";
@@ -51,10 +100,14 @@ public sealed class DownloadStore
     // call with the lock held
     private Dictionary<(string Video, int Quality), LocalVideo> Videos()
     {
-        if (_videos is not null) return _videos;
+        var folder = Folder;
+        // the folder was changed: what is in the new one is read
+        if (_videos is not null && _loadedFrom == folder) return _videos;
         _videos = [];
-        if (!Directory.Exists(_folder)) return _videos;
-        foreach (var note in Directory.EnumerateFiles(_folder, "*.json"))
+        _loadedFrom = folder;
+        Interlocked.Increment(ref _revision);
+        if (!Directory.Exists(folder)) return _videos;
+        foreach (var note in Directory.EnumerateFiles(folder, "*.json").Where(n => NoteName.IsMatch(Path.GetFileName(n))))
         {
             if (_files.Load<LocalVideo>(note, v => YoutubeAddress.IsVideoId(v.VideoId) && v.Quality > 0
                     && Base(v.VideoId, v.Quality) + ".json" == note) is { } video)
@@ -91,15 +144,18 @@ public sealed class DownloadStore
     public void ClearTemporary()
     {
         if (Directory.Exists(Temporary)) Directory.Delete(Temporary, recursive: true);
+        // where earlier versions made them, in their own folder
+        var legacy = Path.Combine(_files.Downloads, "partial");
+        if (Folder == _files.Downloads && Directory.Exists(legacy)) Directory.Delete(legacy, recursive: true);
     }
 
-    public LocalVideo Add(string videoId, string? title, int quality, string? codec, string file)
+    public LocalVideo Add(string videoId, string? title, int quality, string? codec, string file, int? fps = null)
     {
         var now = _clock();
-        var video = new LocalVideo(videoId, quality, codec, new FileInfo(file).Length, title, now, now);
+        var video = new LocalVideo(videoId, quality, codec, new FileInfo(file).Length, title, now, now, fps);
         lock (_changing)
         {
-            Directory.CreateDirectory(_folder);
+            Directory.CreateDirectory(Folder);
             File.Move(file, FileOf(video), overwrite: true);
             _files.Delete(NoteOf(video));   // a damaged note goes with the file it was about
             PluginFolder.Save(NoteOf(video), video);

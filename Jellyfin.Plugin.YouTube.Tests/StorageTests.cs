@@ -208,7 +208,7 @@ public sealed class StorageTests : IDisposable
         PluginFolder.Save(Path.Combine(_folder.Users, Alice.ToString("N") + ".json"),
             new { Creators = new[] { One }, Google = new { RefreshToken = "refresh" }, Preferences = new UserPreferences(SearchBlocked: true) });
         PluginFolder.Save(Path.Combine(_folder.OldSearches, Alice.ToString("N") + ".json"),
-            new SearchData("cats", [new Video("aaaaaaaaaaa", "t", 5, null, null, "https://i.ytimg.com/x.jpg")], []));
+            new { Query = "cats", Saved = new[] { new Video("aaaaaaaaaaa", "t", 5, null, null, "https://i.ytimg.com/x.jpg") }, Found = Array.Empty<Seen>() });
 
         OldLayout.Move(_folder);
         OldLayout.Move(_folder);   // again: nothing left to do

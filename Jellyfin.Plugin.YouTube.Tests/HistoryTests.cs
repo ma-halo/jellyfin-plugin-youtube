@@ -41,7 +41,7 @@ public sealed class HistoryTests : IDisposable
         var users = new UserStore(folder);
         await users.UpdateAsync(User, u => u with { Creators = [new Creator(ServiceTests.Channel, "Creator", null)] }, default);
         var searches = new SearchStore(folder);
-        await searches.UpdateAsync(User, _ => new SearchData("q", [Recording(Result)], []), default);
+        await searches.UpdateAsync(User, d => d.Record("q", [Recording(Result)], () => new HashSet<string>(), _now), default);
         var feeds = new CreatorFeeds(folder, _ytdlp, NullLogger<CreatorFeeds>.Instance);
         var store = new HistoryStore(folder);
         var downloads = new DownloadStore(folder);
@@ -158,7 +158,8 @@ public sealed class HistoryTests : IDisposable
         using var streams = new StreamService(_ytdlp, new PlaybackWatcher(null!), () => new StreamSettings(1080, 60, 1.5), new SocketsHttpHandler(),
             NullLogger<StreamService>.Instance);
         var asked = new List<(ItemId Item, string Video)>();
-        using var downloader = new Downloader(_ytdlp, made.Downloads, NullLogger<Downloader>.Instance, _ => 100_000_000_000);
+        using var downloader = new Downloader(_ytdlp, made.Downloads, NullLogger<Downloader>.Instance, _ => 100_000_000_000,
+            (_, _) => Task.FromResult(FakeStreams.Files(1080)));
         var preparer = new PlayPreparer(streams, downloader, made.Downloads,
             _ => new PlayPreferences(360, true, true, 1080, true, [Codecs.H264]), NullLogger<PlayPreparer>.Instance,
             downloaded: (item, video) => asked.Add((item, video.Id)));
@@ -199,7 +200,7 @@ public sealed class HistoryTests : IDisposable
         shelf.There.AddRange([Listed, Result, "zzzzzzzzzzz"]);
         await new FolderViews(made.History, shelf).RefreshAsync(folder, default);
         Assert.Equal(
-            [new ItemId(ItemKind.CreatorFolder, User, ServiceTests.Channel), new ItemId(ItemKind.SearchFolder, User, ItemId.SavedKey), folder],
+            [new ItemId(ItemKind.CreatorFolder, User, ServiceTests.Channel), new ItemId(ItemKind.SearchTerm, User, SearchData.KeyOf("q")), folder],
             shelf.ListedFolders);
     }
 

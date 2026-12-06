@@ -22,8 +22,8 @@ public interface IFolderShelf
 }
 
 /// <summary>
-/// What "Recently watched" and "Downloaded" show: the user's items for those videos, wherever Jellyfin keeps them, so
-/// that a video has one watch position everywhere.
+/// What "All videos", "Recently watched", "Downloaded" and a search's folder show: the user's items for those videos, wherever Jellyfin
+/// keeps them, so that a video has one watch position everywhere.
 /// </summary>
 public sealed class FolderViews(History history, IFolderShelf shelf)
 {

@@ -22,6 +22,15 @@ public interface IYtDlp
     /// <summary>The videos and live streams YouTube finds for a query, in its order, nothing resolved.</summary>
     Task<IReadOnlyList<Video>> SearchAsync(string query, int count, CancellationToken cancellationToken);
 
+    /// <summary>The channels YouTube finds for some words, in its order.</summary>
+    Task<IReadOnlyList<ChannelHit>> SearchChannelsAsync(string query, int count, CancellationToken cancellationToken);
+
+    /// <summary>The first <paramref name="limit"/> videos of a playlist, in its order, nothing resolved.</summary>
+    Task<Playlist> PlaylistAsync(string playlistId, int limit, CancellationToken cancellationToken);
+
+    /// <summary>What there is to know of one video to list it; null when it cannot be played (a stream still to come).</summary>
+    Task<Video?> VideoAsync(string videoId, CancellationToken cancellationToken);
+
     /// <summary>
     /// Fresh stream addresses for one video: its two MP4 files when it has them in one of <paramref name="mp4Codecs"/>,
     /// else HLS.
@@ -39,8 +48,8 @@ public interface IYtDlp
 /// <summary><c>Conclusive</c> false: something else got in the way, and the cookies are not judged.</summary>
 public sealed record CookieTest(bool Works, bool Conclusive, string Message);
 
-/// <summary><c>MinQuality</c> is what the file should at least be, when YouTube has it; <c>MaxHeight</c> what it should not exceed.</summary>
-public sealed record DownloadRequest(string VideoId, int MinQuality, int MaxHeight, IReadOnlyList<string> Codecs, string Folder);
+/// <summary>The one file to download: what was picked of what YouTube offers.</summary>
+public sealed record DownloadRequest(string VideoId, int Quality, string Codec, bool HighFps, bool Hdr, string Folder);
 
 /// <summary>
 /// Runs the yt-dlp program, through the administrator's proxies and signed in with their cookies
@@ -76,6 +85,30 @@ public sealed class YtDlpClient(
         return ListingParser.Parse(json).Videos.Where(v => v.IsLive || v.IsRecording).ToList();
     }
 
+    public async Task<IReadOnlyList<ChannelHit>> SearchChannelsAsync(string query, int count, CancellationToken cancellationToken)
+    {
+        var (json, _) = await JsonAsync(_searching,
+            ["-J", "--flat-playlist", "--playlist-end", count.ToString(CultureInfo.InvariantCulture)],
+            YoutubeAddress.ChannelSearch(query), TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        return ListingParser.Channels(json);
+    }
+
+    public async Task<Playlist> PlaylistAsync(string playlistId, int limit, CancellationToken cancellationToken)
+    {
+        var (json, _) = await JsonAsync(_searching,
+            ["-J", "--flat-playlist", "--playlist-end", limit.ToString(CultureInfo.InvariantCulture), "--extractor-args", "youtubetab:approximate_date"],
+            YoutubeAddress.Playlist(playlistId), TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+        return ListingParser.PlaylistOf(json);
+    }
+
+    public async Task<Video?> VideoAsync(string videoId, CancellationToken cancellationToken)
+    {
+        // errors stay errors: a bot check has to reach the failover, not come back as a video of which nothing is known
+        var (json, _) = await JsonAsync(_searching, ["-J", "--no-playlist", "--skip-download"],
+            YoutubeAddress.Watch(videoId), TimeSpan.FromSeconds(45), cancellationToken).ConfigureAwait(false);
+        return ListingParser.Single(json);
+    }
+
     public async Task<Resolved> ResolveAsync(
         string videoId, int maxHeight, IReadOnlyList<string> mp4Codecs, IReadOnlyList<string> subtitleLanguages, CancellationToken cancellationToken)
     {
@@ -98,7 +131,7 @@ public sealed class YtDlpClient(
         var output = new DownloadOutput();
         List<string> arguments =
         [
-            "--no-playlist", "-f", ResolveParser.DownloadFormat(request.MinQuality, request.Codecs), "-S", ResolveParser.DownloadSort(request.MaxHeight),
+            "--no-playlist", "-f", ResolveParser.DownloadFormat(request.Codec, request.HighFps, request.Hdr), "-S", ResolveParser.DownloadSort(request.Quality),
             "--merge-output-format", "mp4", "--remux-video", "mp4", "--retries", "5", "--fragment-retries", "10", "-N", "4",
             "-o", Path.Combine(request.Folder, "video.%(ext)s"), .. DownloadOutput.Arguments,
         ];

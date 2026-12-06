@@ -13,11 +13,14 @@ namespace Jellyfin.Plugin.YouTube.Access;
 /// everywhere: its video and audio stream routes serve an item to anyone who knows the id, signed in or not, and
 /// for our items the answer would be what another user follows and watches.
 /// </summary>
-public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users) : IAsyncActionFilter
+public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users, UserAccess access) : IAsyncActionFilter
 {
     // the "route…" ones are how Jellyfin's subtitle address names them, which asks for no login of its own
     private static readonly HashSet<string> Names =
         new(["itemId", "videoId", "id", "mediaSourceId", "routeItemId", "routeMediaSourceId"], StringComparer.OrdinalIgnoreCase);
+
+    // what a request names when it browses: a user the settings keep out may not browse our channel or its folders either
+    private static readonly HashSet<string> Browsed = new(["channelId", "parentId"], StringComparer.OrdinalIgnoreCase);
 
     public Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
@@ -29,13 +32,15 @@ public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users
         {
             if (library.GetItemById(id) is not { } item) continue;
             channel ??= library.GetNewItemId("Channel " + YouTubeChannel.ChannelName, typeof(Channel));
-            if (item.ChannelId != channel.Value || item.Id == channel.Value) continue;
+            var isChannel = item.Id == channel.Value;
+            if (item.ChannelId != channel.Value && !isChannel) continue;
 
             var principal = context.HttpContext.User;
             if (bool.TryParse(principal.FindFirst("Jellyfin-IsApiKey")?.Value, out var apiKey) && apiKey) continue;
             var user = Guid.TryParse(principal.FindFirst("Jellyfin-UserId")?.Value, out var userId) && userId != Guid.Empty
                 ? users.GetUserById(userId)
                 : null;
+            if (user is null && isChannel) continue;   // the channel's own item is no secret, and its images load without a login
             if (user is null)
             {
                 DebugLog.Write("access", $"refused {context.HttpContext.Request.Path} for item {item.Id:N}: nobody is signed in");
@@ -43,6 +48,14 @@ public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users
                 return Task.CompletedTask;
             }
 
+            if (!access.Allowed(user.Id))
+            {
+                DebugLog.Write("access", $"refused {context.HttpContext.Request.Path} for item {item.Id:N}: {user.Username} is not let in");
+                context.Result = new NotFoundResult();
+                return Task.CompletedTask;
+            }
+
+            if (isChannel) continue;
             if (!item.IsVisibleStandalone(user))
             {
                 DebugLog.Write("access", $"refused {context.HttpContext.Request.Path} for item {item.Id:N}: it is not {user.Username}'s to see");
@@ -67,12 +80,12 @@ public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users
 
         foreach (var (name, value) in context.RouteData.Values)
         {
-            if (Names.Contains(name)) Add(value);
+            if (Names.Contains(name) || Browsed.Contains(name)) Add(value);
         }
 
         foreach (var (name, values) in context.HttpContext.Request.Query)
         {
-            if (!Names.Contains(name)) continue;
+            if (!Names.Contains(name) && !Browsed.Contains(name)) continue;
             foreach (var value in values) Add(value);
         }
 

@@ -34,7 +34,7 @@ public sealed class FolderTypeFilter(ILibraryManager library) : IAsyncActionFilt
         }
     }
 
-    private static IEnumerable<BaseItemDto> Dtos(object value) => value switch
+    public static IEnumerable<BaseItemDto> Dtos(object value) => value switch
     {
         BaseItemDto one => [one],
         QueryResult<BaseItemDto> many => many.Items,

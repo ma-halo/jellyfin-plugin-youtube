@@ -159,7 +159,7 @@ public sealed class CheckTests : IDisposable
 
 #pragma warning disable xUnit1031 // setting up: nothing else runs
     private (VideoChecker Checker, FakeInspector Inspector, CheckStore Store, UserStore Users, CreatorFeeds Feeds, SearchStore Searches) Made(
-        Func<bool>? enabled = null, Func<DateTimeOffset>? clock = null)
+        Func<bool>? enabled = null, Func<DateTimeOffset>? clock = null, TimeSpan? between = null)
     {
         var folder = new PluginFolder(_root);
         Video Recording(string id, int daysAgo) => new(id, id, 60, Now.AddDays(-daysAgo), null, "https://i.ytimg.com/x.jpg");
@@ -172,7 +172,7 @@ public sealed class CheckTests : IDisposable
         var feeds = new CreatorFeeds(folder, new FakeYtDlp(), NullLogger<CreatorFeeds>.Instance);
         var store = new CheckStore(folder);
         var inspector = new FakeInspector();
-        var checker = new VideoChecker(store, inspector, users, feeds, () => new CheckSettings(enabled?.Invoke() ?? true, TimeSpan.FromSeconds(30), 30), () => true,
+        var checker = new VideoChecker(store, inspector, users, feeds, () => new CheckSettings(enabled?.Invoke() ?? true, between ?? TimeSpan.FromSeconds(30), 30), () => true,
             NullLogger<VideoChecker>.Instance, clock ?? (() => Now));
         return (checker, inspector, store, users, feeds, new SearchStore(folder));
     }
@@ -186,6 +186,35 @@ public sealed class CheckTests : IDisposable
         Assert.Equal(VideoChecker.Idle, await made.Checker.StepAsync(default));
         Assert.Equal([First, Second, Third], made.Inspector.Asked);   // no live stream among them
         Assert.NotNull(made.Store.Get(Third)!.Test);
+    }
+
+    private sealed class Reported : IProgress<double>
+    {
+        public List<double> Values { get; } = [];
+
+        public void Report(double value) => Values.Add(value);
+    }
+
+    [Fact]
+    public async Task A_run_of_the_task_checks_what_waits_and_ends_when_resting()
+    {
+        // no pause, so the test does not wait
+        var made = Made(between: TimeSpan.Zero);
+        var progress = new Reported();
+        await made.Checker.RunAsync(progress, default);
+        Assert.Equal([First, Second, Third], made.Inspector.Asked);
+        Assert.Equal(100, progress.Values[^1]);
+        await made.Checker.RunAsync(progress, default);
+        Assert.Equal(3, made.Inspector.Asked.Count);
+    }
+
+    [Fact]
+    public async Task A_run_stops_at_a_bot_check()
+    {
+        var made = Made(between: TimeSpan.Zero);
+        made.Inspector.Answer = _ => throw new StreamError(502, Failover.NoProxy);
+        await made.Checker.RunAsync(new Reported(), default);
+        Assert.Single(made.Inspector.Asked);
     }
 
     [Fact]
@@ -223,6 +252,21 @@ public sealed class CheckTests : IDisposable
     }
 
     private static Video Listed(string id) => new(id, id, 60, Now, null, "https://i.ytimg.com/x.jpg");
+
+    [Fact]
+    public async Task A_check_of_an_earlier_version_is_asked_about_once_more_for_what_can_be_downloaded()
+    {
+        var made = Made();
+        Assert.Null(await made.Checker.CheckNowAsync(Listed(First), default));
+        var check = made.Store.Get(First)!;
+        // as stored before: nothing about downloads
+        PluginFolder.Save(Path.Combine(new PluginFolder(_root).Checks, First + ".json"), check with { Downloads = null });
+        var again = Made();   // a restart
+        Assert.Null(await again.Checker.CheckNowAsync(Listed(First), default));
+        Assert.Null(await again.Checker.CheckNowAsync(Listed(First), default));
+        Assert.Single(again.Inspector.Asked);
+        Assert.NotNull(again.Store.Get(First)!.Downloads);
+    }
 
     [Fact]
     public async Task A_video_whose_media_info_is_asked_for_is_checked_at_once_and_only_once()
@@ -308,7 +352,9 @@ public sealed class CheckTests : IDisposable
     public async Task What_the_plugin_lists_is_what_followed_creators_and_searches_hold()
     {
         var made = Made();
-        await made.Searches.UpdateAsync(Guid.NewGuid(), _ => new SearchData("q", [new Video(Found, "f", 5, null, null, "https://i.ytimg.com/x.jpg")], []), default);
+        await made.Searches.UpdateAsync(Guid.NewGuid(), d => d.Record("q", [new Video(Found, "f", 5, null, null, "https://i.ytimg.com/x.jpg")], () => new HashSet<string>(), DateTimeOffset.UtcNow), default);
+        // search results are listed, but never queued to be checked in advance
+        Assert.DoesNotContain(made.Checker.Due(), v => v.Id == Found);
         Assert.Equal([First, Second, Third, Found, "liveliveliv"],
             SyncService.Listed(made.Users, made.Feeds, made.Searches).Order(StringComparer.Ordinal));
     }

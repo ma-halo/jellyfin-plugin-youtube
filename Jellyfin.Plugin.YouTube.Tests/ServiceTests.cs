@@ -30,9 +30,37 @@ internal sealed class FakeYtDlp : IYtDlp
         return Search(query, cancellationToken);
     }
 
+    public Func<string, IReadOnlyList<ChannelHit>> Channels { get; set; } = _ => [];
+    public List<string> ChannelsSearched { get; } = [];
+
+    public Task<IReadOnlyList<ChannelHit>> SearchChannelsAsync(string query, int count, CancellationToken cancellationToken)
+    {
+        lock (ChannelsSearched) ChannelsSearched.Add(query);
+        return Task.FromResult(Channels(query));
+    }
+
+    public Func<string, Playlist> Playlist { get; set; } = _ => new Playlist("Playlist", []);
+    public Func<string, Video?> One { get; set; } = _ => null;
+    public List<string> Asked { get; } = [];
+
+    public Task<Playlist> PlaylistAsync(string playlistId, int limit, CancellationToken cancellationToken)
+    {
+        lock (Asked) Asked.Add(playlistId);
+        return Task.FromResult(Playlist(playlistId));
+    }
+
+    public Task<Video?> VideoAsync(string videoId, CancellationToken cancellationToken)
+    {
+        lock (Asked) Asked.Add(videoId);
+        return Task.FromResult(One(videoId));
+    }
+
     public Func<DownloadRequest, Action<DownloadStep>, CancellationToken, Task<Downloaded>> Download { get; set; }
         = (_, _, _) => Task.FromException<Downloaded>(new ToolError("yt-dlp: nothing to download"));
     public List<DownloadRequest> Downloads { get; } = [];
+
+    public Task<IReadOnlyList<DownloadOption>> OptionsAsync(string videoId, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<DownloadOption>>([]);
 
     public Task<Downloaded> DownloadAsync(DownloadRequest request, Action<DownloadStep> progress, CancellationToken cancellationToken)
     {

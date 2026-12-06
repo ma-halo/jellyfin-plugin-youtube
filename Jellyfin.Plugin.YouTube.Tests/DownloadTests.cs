@@ -26,9 +26,10 @@ public class FormatTests
     }
 
     [Fact]
-    public void A_download_prefers_a_format_that_needs_no_transcoding_but_takes_another_for_the_quality()
+    public void A_download_asks_for_exactly_the_kind_of_file_picked()
     {
-        Assert.Equal("bv[vcodec~='^(avc1|h264|vp0?9)'][height>=?1440]+ba/bv+ba/b", ResolveParser.DownloadFormat(1440, [Codecs.H264, Codecs.Vp9]));
+        Assert.Equal("bv[vcodec~='^(avc1|h264)'][fps<=?30][dynamic_range=?SDR]+ba", ResolveParser.DownloadFormat(Codecs.H264, false, false));
+        Assert.Equal("bv[vcodec~='^(av01)'][fps>30][dynamic_range!=SDR]+ba", ResolveParser.DownloadFormat(Codecs.Av1, true, true));
         Assert.StartsWith("lang,res:2160,", ResolveParser.DownloadSort(2160));
     }
 
@@ -56,8 +57,8 @@ public class FormatTests
         Assert.Equal(new DownloadStep(800, 1000), output.Read("YTP|137|800|800"));
         Assert.Equal(new DownloadStep(900, 1000), output.Read("YTP|140|100|200"));
         Assert.Null(output.Read("[Merger] Merging formats into \"x.mp4\""));
-        Assert.Null(output.Read("YTFILE|1920|1080|avc1.640028|/tmp/a|b/video.mp4"));
-        Assert.Equal(new Downloaded("/tmp/a|b/video.mp4", 1920, 1080, "avc1.640028"), output.File);
+        Assert.Null(output.Read("YTFILE|1920|1080|avc1.640028|29.97|/tmp/a|b/video.mp4"));
+        Assert.Equal(new Downloaded("/tmp/a|b/video.mp4", 1920, 1080, "avc1.640028", 29), output.File);
 
         var unknown = new DownloadOutput();
         unknown.Read("YTSIZE|NA");
@@ -70,7 +71,7 @@ public sealed class DownloadServiceTests : IDisposable
     private static readonly Guid User = Guid.NewGuid();
     private const string Id = "aqz-KE-bpKQ";
     private readonly PluginFolder _folder = new(Path.Combine(Path.GetTempPath(), "ytplugin-download-" + Guid.NewGuid().ToString("N")));
-    private readonly FakeYtDlp _ytdlp = new() { Download = Succeed(1920, 1080) };
+    private readonly FakeYtDlp _ytdlp = new() { Download = Succeed(1280, 720) };
     private readonly FakeStreams _streams = new();
     private DateTimeOffset _now = DateTimeOffset.UtcNow;
     private readonly DownloadStore _store;
@@ -100,6 +101,9 @@ public sealed class DownloadServiceTests : IDisposable
 
     private static Video Video(string id = Id) => new(id, "A video", 60, null, null, "t");
 
+    private static DownloadWish Wish(int quality)
+        => new(quality, DownloadRules.Any, [Codecs.H264], Offered: FakeStreams.Files(quality));
+
     private async Task<PlayChoice> Play(PlayPreparer preparer, string id = Id) => await preparer.Start(User, Video(id)).Result.WaitAsync(TimeSpan.FromSeconds(10));
 
     [Fact]
@@ -117,10 +121,11 @@ public sealed class DownloadServiceTests : IDisposable
         _streams.Streamable = false;
         var preparer = Preparer();
         var choice = await Play(preparer);
-        Assert.Equal((Id, 1080), (choice.Local!.VideoId, choice.Local.Quality));
+        Assert.Equal((Id, 720), (choice.Local!.VideoId, choice.Local.Quality));
         Assert.True(File.Exists(_store.FileOf(choice.Local)));
         var request = Assert.Single(_ytdlp.Downloads);
-        Assert.Equal((720, 1080), (request.MinQuality, request.MaxHeight));
+        // the wanted quality, not the largest there is
+        Assert.Equal((720, Codecs.H264, false), (request.Quality, request.Codec, request.HighFps));
         Assert.False(Directory.Exists(request.Folder));   // the partial folder is gone
 
         // the next play, also by someone else, uses the file
@@ -136,7 +141,7 @@ public sealed class DownloadServiceTests : IDisposable
         _ytdlp.Download = Succeed(3840, 2160);
         Assert.Equal(2160, (await Play(Preparer())).Local!.Quality);
         var request = Assert.Single(_ytdlp.Downloads);
-        Assert.Equal((2160, 2160), (request.MinQuality, request.MaxHeight));
+        Assert.Equal(2160, request.Quality);
     }
 
     [Fact]
@@ -145,6 +150,33 @@ public sealed class DownloadServiceTests : IDisposable
         _wanted = _wanted with { MinQuality = 2160 };
         _streams.Best = 1080;
         Assert.NotNull((await Play(Preparer())).File);
+        Assert.Empty(_ytdlp.Downloads);
+    }
+
+    [Fact]
+    public async Task Nothing_has_to_be_better_than_the_download_settings_let_a_download_be()
+    {
+        _wanted = _wanted with { MinQuality = 2160, Downloads = DownloadRules.Any with { MaxQuality = 1080 } };
+        _streams.Best = 2160;
+        // the stream has 1080p, and a download could be no better
+        Assert.NotNull((await Play(Preparer())).File);
+        Assert.Empty(_ytdlp.Downloads);
+
+        // nor is the allowed copy made again at every play
+        _streams.Streamable = false;
+        _ytdlp.Download = Succeed(1920, 1080);
+        Assert.Equal(1080, (await Play(Preparer())).Local!.Quality);
+        Assert.Equal(1080, (await Play(Preparer())).Local!.Quality);
+        Assert.Equal(1080, Assert.Single(_ytdlp.Downloads).Quality);
+    }
+
+    [Fact]
+    public async Task Where_the_settings_allow_no_download_of_a_video_it_is_streamed()
+    {
+        _wanted = _wanted with { PreferDownload = true, Downloads = DownloadRules.Any with { MaxBytes = 1000 } };
+        var choice = await Play(Preparer());
+        Assert.Null(choice.Local);
+        Assert.Equal(1, _streams.Prepared);
         Assert.Empty(_ytdlp.Downloads);
     }
 
@@ -242,13 +274,13 @@ public sealed class DownloadServiceTests : IDisposable
             throw new InvalidOperationException();
         };
         using var downloader = Downloader();
-        var job = downloader.Join(Id, "A video", 1080, 1080, [Codecs.H264], User);
+        var job = downloader.Join(Id, "A video", Wish(1080), User);
         var error = await Assert.ThrowsAsync<ToolError>(() => job.Result.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Contains("disk space", error.Message);
         Assert.Empty(downloader.Running);
 
         _free = 500_000_000;
-        var full = downloader.Join(Id, "A video", 1080, 1080, [Codecs.H264], User);
+        var full = downloader.Join(Id, "A video", Wish(1080), User);
         await Assert.ThrowsAsync<ToolError>(() => full.Result);
         Assert.Single(_ytdlp.Downloads);
     }
@@ -313,7 +345,11 @@ internal sealed class FakeStreams : IStreams
     public int Prepared;
 
     private Resolved Resolved() => new(Live, new Rendition("https://r.googlevideo.com/v", new Dictionary<string, string>(), "avc1"), null,
-        1920, 1080, 30, 1_000_000, DateTimeOffset.UtcNow.AddHours(5), true) { BestQuality = Best };
+        1920, 1080, 30, 1_000_000, DateTimeOffset.UtcNow.AddHours(5), true) { BestQuality = Best, Downloadable = Files(Best) };
+
+    /// <summary>H.264 files at 30 frames up to a quality, a megabyte for each line of it.</summary>
+    public static IReadOnlyList<DownloadOption> Files(int best)
+        => new[] { 360, 720, 1080, 2160 }.Where(q => q <= best).Select(q => new DownloadOption(q, Codecs.H264, 30, false, q * 1_000_000L)).ToList();
 
     private static VirtualMp4 Layout() => (VirtualMp4)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(VirtualMp4));
 

@@ -29,6 +29,9 @@ namespace Jellyfin.Plugin.YouTube;
 
 public sealed class PluginConfiguration : BasePluginConfiguration
 {
+    /// <summary>The name the collection is shown under.</summary>
+    public string CollectionName { get; set; } = YouTubeChannel.ChannelName;
+
     /// <summary>The largest picture asked for (its shorter side). Above 1080 YouTube offers no H.264.</summary>
     public int MaxHeight { get; set; } = 1080;
 
@@ -44,6 +47,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     public bool AllowDownloads { get; set; } = true;
 
+    /// <summary>Where downloaded videos are kept on the server. Required while downloading is allowed.</summary>
+    public string DownloadPath { get; set; } = string.Empty;
+
     /// <summary>Finds out in advance whether each followed creator's recordings can be streamed.</summary>
     public bool CheckVideos { get; set; } = true;
 
@@ -51,6 +57,22 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public int CheckIntervalSeconds { get; set; } = 30;
 
     public bool PreferDownload { get; set; }
+
+    /// <summary>The largest picture a download may have (its shorter side).</summary>
+    public int DownloadMaxHeight { get; set; } = 1080;
+
+    /// <summary>The most frames a second a download may have: 30 leaves out YouTube's 50 and 60.</summary>
+    public int DownloadMaxFps { get; set; } = 60;
+
+    /// <summary>The largest file a download may be, in MB; 0 sets no limit.</summary>
+    public int DownloadMaxMegabytes { get; set; }
+
+    // the picture formats a download may be in
+    public bool DownloadH264 { get; set; } = true;
+
+    public bool DownloadVp9 { get; set; } = true;
+
+    public bool DownloadAv1 { get; set; } = true;
 
     /// <summary>Downloads nobody has watched for this many days are removed; 0 keeps them.</summary>
     public int DownloadKeepDays { get; set; } = 7;
@@ -67,6 +89,12 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     public int LiveCheckMinutes { get; set; } = 10;
 
+    /// <summary>
+    /// Whether there is a "Live now" folder. Without it live streams of followed creators are not listed, and the live
+    /// tabs are read only as often as the videos, for the streams that have finished.
+    /// </summary>
+    public bool ShowLiveNow { get; set; } = true;
+
     public int VideoCheckMinutes { get; set; } = 60;
 
     /// <summary>Video fetched at once after a start or a jump.</summary>
@@ -79,6 +107,12 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool EnableSearch { get; set; } = true;
 
     public int SearchResults { get; set; } = 20;
+
+    /// <summary>Whether Jellyfin Web shows a search box inside the YouTube folder.</summary>
+    public bool WebSearchBox { get; set; } = true;
+
+    /// <summary>Who may use the plugin: <c>All</c> users, or only the <c>Selected</c> ones (each user's <c>AccessGranted</c>).</summary>
+    public string UserAccess { get; set; } = Access.UserAccess.All;
 
     /// <summary>Writes every query and decision to YouTube_&lt;date&gt;.log in Jellyfin's log folder.</summary>
     public bool DebugLogging { get; set; }
@@ -96,13 +130,30 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages, IDam
         SettingsFiles = new SettingsFiles(new PluginFolder(Path.Combine(paths.DataPath, "youtube-plugin")));
         // set here, so that Jellyfin never reads (or, failing to, overwrites) a file of its own
         Configuration = SettingsFiles.Load(ConfigurationFilePath, ReadBefore);
+        _defaultDownloads = Path.Combine(paths.DataPath, "youtube-plugin", "downloads");
+        // downloading was allowed without a folder to name: its own folder is the one in use, and now shown
+        if (Configuration.AllowDownloads && string.IsNullOrWhiteSpace(Configuration.DownloadPath)) Configuration.DownloadPath = _defaultDownloads;
+        _downloadPath = Configuration.DownloadPath;
+        // made now: the settings page checks that the folder named exists before it saves anything
+        DownloadStore.Make(_defaultDownloads);
         Instance = this;
     }
 
     /// <summary>Where the settings are kept: a file for each group.</summary>
     public SettingsFiles SettingsFiles { get; }
 
-    public override void SaveConfiguration(PluginConfiguration config) => SettingsFiles.Save(config);
+    private readonly string _defaultDownloads;
+    private string _downloadPath = string.Empty;   // what was set before this save: Configuration already is the new one
+
+    public override void SaveConfiguration(PluginConfiguration config)
+    {
+        config.DownloadPath = (config.DownloadPath ?? string.Empty).Trim();
+        config.CollectionName = Branding.CleanName(config.CollectionName);
+        // the settings page asks for the folder before it saves; this keeps the rule for whatever else saves settings
+        if (config.AllowDownloads && config.DownloadPath.Length == 0) config.DownloadPath = _downloadPath.Length > 0 ? _downloadPath : _defaultDownloads;
+        _downloadPath = config.DownloadPath;
+        SettingsFiles.Save(config);
+    }
 
     public IReadOnlyList<DamagedFile> Damaged => SettingsFiles.Damaged;
 
@@ -147,15 +198,51 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages, IDam
 
     public override Guid Id => new("fc085f5e-2939-46ac-9323-a90c81d7d5bf");
 
+    public override void OnUninstalling()
+    {
+        try
+        {
+            WebInjection.Unregister();
+        }
+        catch (Exception)
+        {
+            // the script left behind finds no plugin to ask and shows nothing: the uninstall goes on
+        }
+
+        base.OnUninstalling();
+    }
+
     public IEnumerable<PluginPageInfo> GetPages() =>
     [
-        new PluginPageInfo { Name = Name, EmbeddedResourcePath = "YouTube.config.html" },
+        // in the Dashboard's side menu, under Plugins
+        new PluginPageInfo { Name = Name, DisplayName = Name, EnableInMainMenu = true, MenuIcon = "smart_display", EmbeddedResourcePath = "YouTube.config.html" },
         new PluginPageInfo { Name = "youtubeconfig.js", EmbeddedResourcePath = "YouTube.config.js" },
     ];
 }
 
 public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
 {
+    /// <summary>
+    /// What a video can be downloaded as: from its media info where that says, else asked of YouTube, and noted there
+    /// when the video has been checked before (one that has not is left for the check, which also tests its files).
+    /// </summary>
+    private static async Task<IReadOnlyList<DownloadOption>> OfferedAsync(IServiceProvider services, string videoId, CancellationToken cancellationToken)
+    {
+        var checks = services.GetRequiredService<CheckStore>();
+        var noted = checks.Get(videoId);
+        if (noted is not null && noted.KnowsDownloads(DateTimeOffset.UtcNow)) return noted.Downloads!;
+        try
+        {
+            var resolved = await services.GetRequiredService<IStreams>().ResolveAsync(videoId, cancellationToken).ConfigureAwait(false);
+            if (noted is not null && !resolved.IsLive) checks.Learn(videoId, resolved, null, DateTimeOffset.UtcNow);
+            return resolved.Downloadable;
+        }
+        catch (StreamError error)
+        {
+            throw new ToolError(error.Message);
+        }
+    }
+
     private static PluginConfiguration Settings => Plugin.Instance?.Configuration ?? new PluginConfiguration();
 
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
@@ -207,7 +294,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton(s => new History(
             s.GetRequiredService<HistoryStore>(), s.GetRequiredService<VideoCatalog>(), s.GetRequiredService<UserStore>(),
             s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<SearchStore>(), s.GetRequiredService<DownloadStore>(),
-            () => Math.Clamp(Settings.VideosPerCreator, 1, 200)));
+            () => Math.Clamp(Settings.VideosPerCreator, 1, 200), live: () => Settings.ShowLiveNow));
         serviceCollection.AddSingleton<IPlayLog>(s => s.GetRequiredService<History>());
         serviceCollection.AddSingleton<FolderViews>();
         serviceCollection.AddSingleton<SortDefaults>();
@@ -217,12 +304,15 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             s.GetRequiredService<IYtDlp>(), s.GetRequiredService<ISearchShelf>(),
             // without the secret no item can be made, so there is nothing a search could show
             () => new SearchSettings(Settings.EnableSearch && s.GetRequiredService<ItemSalt>().Known,
-                Math.Clamp(Settings.SearchResults, 1, 50), Math.Clamp(Settings.VideosPerCreator, 1, 200)),
-            s.GetRequiredService<ILogger<SearchService>>()));
+                Math.Clamp(Settings.SearchResults, 1, 50), Math.Clamp(Settings.VideosPerCreator, 1, 200), Settings.ShowLiveNow),
+            s.GetRequiredService<ILogger<SearchService>>(),
+            access: s.GetRequiredService<UserAccess>()));
 
-        serviceCollection.AddSingleton<DownloadStore>();
+        serviceCollection.AddSingleton(s => new DownloadStore(s.GetRequiredService<PluginFolder>(), configured: () => Settings.DownloadPath));
         serviceCollection.AddSingleton(s => new Downloader(
-            s.GetRequiredService<IYtDlp>(), s.GetRequiredService<DownloadStore>(), s.GetRequiredService<ILogger<Downloader>>()));
+            s.GetRequiredService<IYtDlp>(), s.GetRequiredService<DownloadStore>(), s.GetRequiredService<ILogger<Downloader>>(),
+            // asked for late: only needed once a download runs
+            offered: (videoId, cancellationToken) => OfferedAsync(s, videoId, cancellationToken)));
         serviceCollection.AddSingleton<VideoCatalog>();
 
         serviceCollection.AddSingleton<PlaybackWatcher>();
@@ -251,7 +341,13 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 return new PlayPreferences(
                     Math.Clamp(own?.MinQuality ?? server.PreferredMinHeight, 144, 4320), own?.PreferDownload ?? server.PreferDownload,
                     server.AllowDownloads, Math.Clamp(server.MaxHeight, 144, 4320), server.DirectPlay,
-                    Codecs.Chosen(server.CodecH264, server.CodecVp9, server.CodecAv1));
+                    Codecs.Chosen(server.CodecH264, server.CodecVp9, server.CodecAv1))
+                {
+                    Downloads = new DownloadRules(
+                        Math.Clamp(server.DownloadMaxHeight, 144, 4320), server.DownloadMaxFps,
+                        server.DownloadMaxMegabytes > 0 ? server.DownloadMaxMegabytes * 1_000_000L : null,
+                        Codecs.Chosen(server.DownloadH264, server.DownloadVp9, server.DownloadAv1)),
+                };
             };
         });
         serviceCollection.AddSingleton(s =>
@@ -266,7 +362,8 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 s.GetRequiredService<History>().Downloaded);
         });
         serviceCollection.AddSingleton<Func<CheckSettings>>(() => new CheckSettings(
-            Settings.CheckVideos, TimeSpan.FromSeconds(Math.Clamp(Settings.CheckIntervalSeconds, 5, 3600)), Math.Clamp(Settings.VideosPerCreator, 1, 200)));
+            Settings.CheckVideos, TimeSpan.FromSeconds(Math.Clamp(Settings.CheckIntervalSeconds, 5, 3600)), Math.Clamp(Settings.VideosPerCreator, 1, 200),
+            Settings.ShowLiveNow));
         serviceCollection.AddSingleton(s =>
         {
             var preferences = s.GetRequiredService<Func<Guid, PlayPreferences>>();
@@ -284,7 +381,16 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 s.GetRequiredService<Func<CheckSettings>>(),
                 () => tools.YtDlpPath is not null, s.GetRequiredService<ILogger<VideoChecker>>());
         });
-        serviceCollection.AddHostedService(s => s.GetRequiredService<VideoChecker>());
+        serviceCollection.AddSingleton(s =>
+        {
+            var tools = s.GetRequiredService<Tools>();
+            var accounts = s.GetRequiredService<IUserManager>();
+            return new CreatorChecks(
+                s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(),
+                () => accounts.GetUsers().Select(u => u.Id).ToHashSet(), () => Settings, () => tools.YtDlpPath is not null,
+                // asked for late: the background service needs this one
+                () => s.GetRequiredService<SyncService>().Wake());
+        });
 
         serviceCollection.AddSingleton(s =>
         {
@@ -292,10 +398,12 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             return new MyLibrary(
                 s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<IYtDlp>(),
                 () => Math.Clamp(Settings.MaxCreatorsPerUser, 1, 500),
-                sync.Wake);
+                sync.Wake, () => Settings.ShowLiveNow);
         });
 
+        serviceCollection.AddSingleton<ChannelFollowing>();
         serviceCollection.AddSingleton<UserScoping>();
+        serviceCollection.AddSingleton(s => new UserAccess(s.GetRequiredService<UserStore>(), () => Settings.UserAccess));
         serviceCollection.Configure<MvcOptions>(options =>
         {
             options.Filters.Add<ItemAccessFilter>();
@@ -303,11 +411,16 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             options.Filters.Add<MediaInfoFilter>();
             options.Filters.Add<FolderFilter>();
             options.Filters.Add<FolderTypeFilter>();
+            options.Filters.Add<DownloadFilter>();
         });
+        serviceCollection.AddSingleton(s => new Branding(
+            s.GetRequiredService<PluginFolder>(), () => Settings.CollectionName, s.GetRequiredService<ILibraryManager>(),
+            s.GetRequiredService<ILogger<Branding>>()));
         serviceCollection.AddSingleton<IChannel, YouTubeChannel>();
         serviceCollection.AddSingleton<SyncService>();
         serviceCollection.AddHostedService(s => s.GetRequiredService<SyncService>());
         serviceCollection.AddScoped<IEventConsumer<UserCreatedEventArgs>, UserCreatedSync>();
+        serviceCollection.AddSingleton<WebPlugins>();
         serviceCollection.AddHostedService<WebInjection>();
     }
 }

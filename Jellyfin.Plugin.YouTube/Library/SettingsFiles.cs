@@ -12,20 +12,28 @@ public sealed class SettingsFiles(PluginFolder folder)
 {
     public static readonly IReadOnlyDictionary<string, string[]> Groups = new Dictionary<string, string[]>
     {
+        ["display"] = [nameof(PluginConfiguration.CollectionName)],
         ["playback"] =
         [
             nameof(PluginConfiguration.MaxHeight), nameof(PluginConfiguration.PreferredMinHeight), nameof(PluginConfiguration.CodecH264),
             nameof(PluginConfiguration.CodecVp9), nameof(PluginConfiguration.CodecAv1), nameof(PluginConfiguration.DirectPlay),
             nameof(PluginConfiguration.SubtitleLanguages), nameof(PluginConfiguration.ReadAheadSeconds), nameof(PluginConfiguration.ReadAheadSpeed),
         ],
-        ["downloads"] = [nameof(PluginConfiguration.AllowDownloads), nameof(PluginConfiguration.PreferDownload), nameof(PluginConfiguration.DownloadKeepDays)],
+        ["downloads"] =
+        [
+            nameof(PluginConfiguration.AllowDownloads), nameof(PluginConfiguration.PreferDownload), nameof(PluginConfiguration.DownloadKeepDays),
+            nameof(PluginConfiguration.DownloadPath), nameof(PluginConfiguration.DownloadMaxHeight), nameof(PluginConfiguration.DownloadMaxFps),
+            nameof(PluginConfiguration.DownloadMaxMegabytes), nameof(PluginConfiguration.DownloadH264), nameof(PluginConfiguration.DownloadVp9),
+            nameof(PluginConfiguration.DownloadAv1),
+        ],
         ["checks"] = [nameof(PluginConfiguration.CheckVideos), nameof(PluginConfiguration.CheckIntervalSeconds)],
         ["creators"] =
         [
             nameof(PluginConfiguration.VideosPerCreator), nameof(PluginConfiguration.MaxCreatorsPerUser),
-            nameof(PluginConfiguration.LiveCheckMinutes), nameof(PluginConfiguration.VideoCheckMinutes),
+            nameof(PluginConfiguration.ShowLiveNow), nameof(PluginConfiguration.LiveCheckMinutes), nameof(PluginConfiguration.VideoCheckMinutes),
         ],
-        ["search"] = [nameof(PluginConfiguration.EnableSearch), nameof(PluginConfiguration.SearchResults)],
+        ["search"] = [nameof(PluginConfiguration.EnableSearch), nameof(PluginConfiguration.SearchResults), nameof(PluginConfiguration.WebSearchBox)],
+        ["access"] = [nameof(PluginConfiguration.UserAccess)],
         ["logging"] = [nameof(PluginConfiguration.DebugLogging)],
     };
 
@@ -176,6 +184,9 @@ public sealed class SettingsFiles(PluginFolder folder)
                 break;
             case "search":
                 settings.EnableSearch = false;
+                break;
+            case "access":
+                settings.UserAccess = Access.UserAccess.Selected;   // nobody is let in who was not chosen
                 break;
             case "checks":
                 settings.CheckVideos = false;

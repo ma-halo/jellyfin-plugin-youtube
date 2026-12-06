@@ -11,7 +11,11 @@ namespace Jellyfin.Plugin.YouTube.Streaming;
 
 /// <summary>How one user wants videos played: the server's settings with the user's own over them.</summary>
 public sealed record PlayPreferences(
-    int MinQuality, bool PreferDownload, bool AllowDownloads, int MaxHeight, bool DirectPlay, IReadOnlyList<string> Codecs);
+    int MinQuality, bool PreferDownload, bool AllowDownloads, int MaxHeight, bool DirectPlay, IReadOnlyList<string> Codecs)
+{
+    /// <summary>What a download may be.</summary>
+    public DownloadRules Downloads { get; init; } = DownloadRules.Any;
+}
 
 /// <summary>
 /// How a video will be played: a download (<c>Local</c>), or from YouTube as one file (<c>File</c>) or, with neither,
@@ -70,6 +74,8 @@ public sealed class Preparation
 /// quality (or the best it has), and that file answers;</item>
 /// <item>otherwise, or when downloading is preferred, it is downloaded. If that fails, whatever can be streamed is.</item>
 /// </list>
+/// Where the download settings let no download be as good as wanted, a copy or a stream need not be better than what
+/// they do let; where they let none at all, it is streamed.
 /// </summary>
 public sealed class PlayPreparer(
     IStreams streams, Downloader downloader, DownloadStore downloads, Func<Guid, PlayPreferences> preferences, ILogger<PlayPreparer> logger,
@@ -183,6 +189,9 @@ public sealed class PlayPreparer(
             return await StreamAsync(video.Id, cancellationToken).ConfigureAwait(false);
         }
 
+        // what a download would give, as far as the settings let it: nothing has to be better than that
+        var take = wanted.Downloads.Pick(resolved.Downloadable, quality, wanted.Codecs);
+        var enough = take is null ? quality : Math.Min(quality, take.Quality);
         if (!wanted.PreferDownload)
         {
             // repackaging switched off by the administrator: streamed as it always was
@@ -196,7 +205,7 @@ public sealed class PlayPreparer(
             {
                 // asked again: checking may have fetched new addresses
                 var current = await streams.ResolveAsync(video.Id, cancellationToken).ConfigureAwait(false);
-                if (current.Quality is not { } streamed || streamed >= quality)
+                if (current.Quality is not { } streamed || streamed >= enough)
                 {
                     DebugLog.Write("play", $"{video.Id}: the stream is {current.Quality?.ToString(CultureInfo.InvariantCulture) ?? "?"}p, good enough");
                     return new PlayChoice(current, file, null);
@@ -212,8 +221,20 @@ public sealed class PlayPreparer(
             }
         }
 
+        if (downloads.Find(video.Id, enough) is { } smaller)
+        {
+            DebugLog.Write("play", $"{video.Id}: the {smaller.Quality}p download here is as good as the settings let a new one be");
+            return new PlayChoice(resolved, null, smaller);
+        }
+
+        if (take is null && resolved.Downloadable.Count > 0)
+        {
+            DebugLog.Write("play", $"{video.Id}: the download settings allow none of what YouTube offers, so streamed");
+            return await StreamAsync(video.Id, cancellationToken).ConfigureAwait(false);
+        }
+
         if (wanted.PreferDownload) DebugLog.Write("play", $"{video.Id}: downloading is preferred");
-        var job = downloader.Join(video.Id, video.Title, quality, wanted.MaxHeight, wanted.Codecs, user);
+        var job = downloader.Join(video.Id, video.Title, new DownloadWish(enough, wanted.Downloads, wanted.Codecs, Offered: resolved.Downloadable), user);
         preparation.Download = job;
         try
         {

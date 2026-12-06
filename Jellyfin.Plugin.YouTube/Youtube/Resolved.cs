@@ -38,11 +38,17 @@ public sealed record Resolved(
 
     public OfferedSound? Sound { get; init; }
 
+    /// <summary>Every quality, format and frame rate it can be downloaded in.</summary>
+    public IReadOnlyList<DownloadOption> Downloadable { get; init; } = [];
+
     /// <summary>A stream that has just ended, which YouTube is still turning into a recording.</summary>
     public bool Processing { get; init; }
 
     /// <summary>The day it came out, exactly: listings only have YouTube's rounded "3 weeks ago".</summary>
     public DateTimeOffset? Published { get; init; }
+
+    /// <summary>The whole description; empty when the video has none.</summary>
+    public string? Description { get; init; }
 
     /// <summary>The quality of the picture picked here.</summary>
     public int? Quality => ResolveParser.Quality(Width, Height);
@@ -64,15 +70,37 @@ public static partial class ResolveParser
         return mp4Codecs.Count > 0 ? $"bv[ext=mp4][protocol=https]{Codecs.Filter(mp4Codecs)}+ba[ext=m4a][protocol=https]/{hls}" : hls;
     }
 
-    /// <summary>
-    /// What to download: a picture in a format that needs no transcoding and is at least as good as wanted, else the
-    /// best there is in any format. <see cref="DownloadSort"/> keeps it to the largest picture asked for.
-    /// </summary>
-    public static string DownloadFormat(int minQuality, IReadOnlyList<string> codecs)
-        => $"bv{Codecs.Filter(codecs)}[height>=?{minQuality}]+ba/bv+ba/b";
-
     // whole files before segment lists: they download faster
     public static string DownloadSort(int maxQuality) => $"lang,res:{maxQuality},proto,vcodec:h264,acodec:aac,channels:2";
+
+    /// <summary>
+    /// Exactly the kind of file picked, with no fallback to another; <see cref="DownloadSort"/> picks the quality.
+    /// </summary>
+    public static string DownloadFormat(string codec, bool highFps, bool hdr)
+        => $"bv{Codecs.Filter([codec])}{(highFps ? $"[fps>{DownloadOption.StandardFps}]" : $"[fps<=?{DownloadOption.StandardFps}]")}"
+            + $"{(hdr ? "[dynamic_range!=SDR]" : "[dynamic_range=?SDR]")}+ba";
+
+    /// <summary>
+    /// Every quality, format and frame rate a <c>yt-dlp -J</c> answer offers for download, the largest first. Of several
+    /// files alike in all three: a whole file before segments, and plain before HDR.
+    /// </summary>
+    public static IReadOnlyList<DownloadOption> Options(JsonElement info)
+    {
+        var sound = Sound(info)?.Size;
+        return Formats(info)
+            .Where(f => Codec(f, "acodec") is null && Text(f, "protocol") is { } protocol
+                && (protocol == "https" || protocol.StartsWith("m3u8", StringComparison.Ordinal)))
+            .Select(f => (Format: f, Family: Codecs.Family(Codec(f, "vcodec")), Quality: Quality((int?)Number(f, "width"), (int?)Number(f, "height")),
+                Fps: Number(f, "fps"), Hdr: Text(f, "dynamic_range") is { } range && range != "SDR"))
+            .Where(f => f.Family is not null && f.Quality is > 0)
+            .GroupBy(f => (f.Family, f.Quality, High: f.Fps > DownloadOption.StandardFps))
+            .Select(same => same.OrderByDescending(f => Text(f.Format, "protocol") == "https").ThenBy(f => f.Hdr)
+                .ThenByDescending(f => f.Fps ?? 0).ThenByDescending(f => Number(f.Format, "tbr") ?? 0).First())
+            .Select(f => new DownloadOption(f.Quality!.Value, f.Family!, f.Fps is { } fps ? (int)Math.Round(fps) : null, f.Hdr,
+                Size(f.Format) is { } picture ? picture + (sound ?? 0) : null))
+            .OrderByDescending(o => o.Quality).ThenBy(o => o.Codec == Codecs.H264 ? 0 : o.Codec == Codecs.Vp9 ? 1 : 2).ThenBy(o => o.HighFps)
+            .ToList();
+    }
 
     /// <summary>The shorter side, as in "1080p", also for an upright video.</summary>
     public static int? Quality(int? width, int? height) => width is { } w && height is { } h ? Math.Min(w, h) : height;
@@ -180,8 +208,10 @@ public static partial class ResolveParser
             BestQuality = best,
             Offered = Offered(info),
             Sound = Sound(info),
+            Downloadable = status == "is_live" ? [] : Options(info),
             Processing = status == "post_live",
             Published = Published(info),
+            Description = Descriptions.Clean(Text(info, "description")) ?? string.Empty,
         };
     }
 }

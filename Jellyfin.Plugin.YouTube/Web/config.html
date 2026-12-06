@@ -90,6 +90,16 @@
         #youTubeConfigPage .yt-dialog > header h3 { margin: 0; }
         #youTubeConfigPage .yt-dialog .yt-content { display: grid; gap: 1em; padding: 1.2em; }
         #youTubeConfigPage .yt-note { min-height: 1.2em; margin: 0; color: #ffcf6b; }
+        #youTubeConfigPage .yt-pathbox { display: flex; gap: .6em; align-items: center; flex-wrap: wrap; }
+        #youTubeConfigPage .yt-pathbox .yt-field { width: 24em; }
+        #youTubeConfigPage .yt-problem { display: block; margin-top: .4em; color: #ff8a80; }
+        #youTubeConfigPage .yt-problem:empty { display: none; }
+        #youTubeConfigPage .yt-required { color: #ff8a80; font-weight: 600; }
+        #youTubeConfigPage .yt-folders { max-height: 50vh; overflow: auto; border: 1px solid var(--yt-border); border-radius: .5em; }
+        #youTubeConfigPage .yt-folders button { display: flex; align-items: center; gap: .6em; width: 100%; padding: .55em .8em; border: 0; border-bottom: 1px solid var(--yt-border); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+        #youTubeConfigPage .yt-folders button:hover, #youTubeConfigPage .yt-folders button:focus-visible { background: var(--yt-surface-2); }
+        #youTubeConfigPage .yt-folders .yt-empty { padding: .8em; }
+        #youTubeConfigPage .yt-here { margin: 0; font-family: monospace; word-break: break-all; }
         #youTubeConfigPage .yt-creator { display: flex; align-items: center; gap: .8em; padding: .55em 0; border-bottom: 1px solid var(--yt-border); }
         #youTubeConfigPage .yt-creator img { width: 2.2em; height: 2.2em; border-radius: 50%; }
         #youTubeConfigPage .yt-add { display: flex; gap: .6em; padding-top: .8em; }
@@ -163,9 +173,11 @@
             <form class="youTubeForm" novalidate>
                 <section class="yt-panel is-active" data-panel="overview">
                     <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
-                        <div>Users follow creators and search under their own settings → <b>YouTube</b> (needs the File
-                            Transformation plugin). To keep users apart, the plugin adds tags starting with
+                        <div>Users follow creators and search under their own settings → <b>YouTube</b> (see <b>Web client
+                            plugins</b> below). To keep users apart, the plugin adds tags starting with
                             <code>ytowner</code> to each user's blocked tags: leave those in place.</div></div>
+                    <div class="yt-banner yt-warning ytWebMissing" hidden><span class="material-icons" aria-hidden="true">extension_off</span>
+                        <div>A plugin that Jellyfin Web needs for YouTube is not working: see <b>Web client plugins</b> below.</div></div>
                     <div class="yt-stats">
                         <div class="yt-stat"><span>yt-dlp</span><b data-stat="ytdlp">…</b><small data-stat="ytdlp-where"></small></div>
                         <div class="yt-stat"><span>Deno</span><b data-stat="deno">…</b><small data-stat="deno-where"></small></div>
@@ -176,6 +188,19 @@
                     <div class="yt-banner yt-warning ytBlocked" hidden><span class="material-icons" aria-hidden="true">block</span>
                         <div>No proxy can be used, so nothing is requested from YouTube. Fix one on the <b>Connection</b> tab, or remove them all to connect directly.</div></div>
                     <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">badge</span>Collection</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Name</b><span>What the collection is called in Jellyfin, for everyone. Watch history and
+                                    favourites stay. Empty: <b>YouTube</b>. Users' settings entry keeps the name YouTube.</span></span>
+                                    <input type="text" class="yt-field" id="ytCollectionName" data-setting="CollectionName" maxlength="80" autocomplete="off"></label>
+                                <p class="yt-problem ytNameProblem" role="alert"></p>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">extension</span>Web client plugins</h3>
+                            <div class="yt-body ytWebPlugins"></div>
+                        </div>
                         <div class="yt-card is-wide">
                             <h3><span class="material-icons" aria-hidden="true">build</span>Tools</h3>
                             <div class="yt-body">
@@ -305,10 +330,39 @@
                             <div class="yt-body">
                                 <label class="yt-row"><span class="yt-label"><b>Allow downloading</b><span>Off: recordings are only streamed, even when that needs transcoding. Videos already downloaded still play.</span></span>
                                     <span class="yt-switch"><input type="checkbox" id="ytAllowDownloads" data-setting="AllowDownloads"><i></i></span></label>
+                                <div class="yt-row"><span class="yt-label"><b>Download folder <span class="yt-required ytPathRequired"></span></b><span>Where downloaded videos are kept on the server. Needed while downloading is allowed. Videos already downloaded somewhere else are not moved, and are not used any more.</span></span>
+                                    <span class="yt-pathbox"><input type="text" class="yt-field ytDownloadPath" id="ytDownloadPath" data-setting="DownloadPath" autocomplete="off" spellcheck="false" aria-describedby="ytPathProblem">
+                                        <button type="button" class="yt-btn ytBrowse"><span class="material-icons" aria-hidden="true">folder_open</span>Browse…</button></span></div>
+                                <p class="yt-problem ytPathProblem" id="ytPathProblem" role="alert"></p>
                                 <label class="yt-row"><span class="yt-label"><b>Prefer downloading over streaming</b><span>Every recording is downloaded before it plays. A user's own setting wins over this one.</span></span>
                                     <span class="yt-switch"><input type="checkbox" id="ytPreferDownload" data-setting="PreferDownload"><i></i></span></label>
                                 <label class="yt-row"><span class="yt-label"><b>Delete downloaded videos after (days)</b><span>Counted from when somebody last watched them. 0 keeps them for ever.</span></span>
                                     <input type="number" id="ytKeepDays" data-setting="DownloadKeepDays" min="0" max="3650"></label>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">rule</span>What may be downloaded</h3>
+                            <div class="yt-body">
+                                <p>For every download: those a play makes and those an administrator picks. Without a pick, the
+                                    <b>preferred quality</b> of the Playback tab is taken, in H.264 and at up to 30 frames where
+                                    YouTube has that.</p>
+                                <label class="yt-row"><span class="yt-label"><b>Largest resolution</b><span>A preferred quality above this is lowered to it for downloads.</span></span>
+                                    <select id="ytDownloadMaxHeight" data-setting="DownloadMaxHeight" data-number>
+                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
+                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
+                                    </select></label>
+                                <label class="yt-row"><span class="yt-label"><b>Frame rates</b><span>YouTube has 50 and 60 only for videos filmed so, mostly from 720p up. Where it has nothing else at a resolution, "up to 30" takes a smaller one.</span></span>
+                                    <select id="ytDownloadMaxFps" data-setting="DownloadMaxFps" data-number>
+                                        <option value="30">Up to 30</option><option value="60">Up to 60</option>
+                                    </select></label>
+                                <label class="yt-row"><span class="yt-label"><b>Largest file (MB)</b><span>Picture and sound together. Where the file that would be taken is larger, another format of that quality that fits is taken, else a smaller quality. 0 sets no limit.</span></span>
+                                    <input type="number" id="ytDownloadMaxMegabytes" data-setting="DownloadMaxMegabytes" min="0" max="1000000"></label>
+                                <label class="yt-row"><span class="yt-label"><b>H.264</b><span>Plays on nearly everything. Up to 1080p.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadH264" data-setting="DownloadH264"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>VP9</b><span>Up to 8K. H.264 is used when no format is ticked.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadVp9" data-setting="DownloadVp9"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>AV1</b><span>Up to 8K, in smaller files. Older players cannot show it.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadAv1" data-setting="DownloadAv1"><i></i></span></label>
                             </div>
                         </div>
                         <div class="yt-card is-wide">
@@ -350,6 +404,9 @@
                                     <span class="yt-switch"><input type="checkbox" id="ytSearch" data-setting="EnableSearch"><i></i></span></label>
                                 <label class="yt-row"><span class="yt-label"><b>Results per search</b></span>
                                     <input type="number" id="ytSearchResults" data-setting="SearchResults" min="1" max="50"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Search box in the YouTube folder</b><span>In Jellyfin Web, above the
+                                    YouTube folder's contents. Searching there makes the term's folder and opens it.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytSearchBox" data-setting="WebSearchBox"><i></i></span></label>
                             </div>
                         </div>
                         <div class="yt-card">
@@ -359,9 +416,13 @@
                                     <input type="number" id="ytVideos" data-setting="VideosPerCreator" min="1" max="200"></label>
                                 <label class="yt-row"><span class="yt-label"><b>Creators per user (at most)</b></span>
                                     <input type="number" id="ytCreators" data-setting="MaxCreatorsPerUser" min="1" max="500"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Live now folder</b><span>Streams that followed creators have on air. Off: the
+                                    folder goes, and live streams are not checked for; finished streams still arrive with new videos.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytLiveNow" data-setting="ShowLiveNow"><i></i></span></label>
                                 <label class="yt-row"><span class="yt-label"><b>Minutes between checks for live streams</b></span>
                                     <input type="number" id="ytLive" data-setting="LiveCheckMinutes" min="2"></label>
-                                <label class="yt-row"><span class="yt-label"><b>Minutes between checks for new videos</b></span>
+                                <label class="yt-row"><span class="yt-label"><b>Minutes between checks for new videos</b><span>These are the intervals of the scheduled tasks <b>Check for New Videos</b>
+                                    and <b>Check for Live Streams</b> (Dashboard → Scheduled Tasks). Saving here, or a restart, sets the tasks back to these.</span></span>
                                     <input type="number" id="ytVideoCheck" data-setting="VideoCheckMinutes" min="10"></label>
                             </div>
                         </div>
@@ -370,7 +431,21 @@
 
                 <section class="yt-panel" data-panel="users">
                     <div class="yt-banner"><span class="material-icons" aria-hidden="true">info</span>
-                        <div>Changes made here take effect at once; there is nothing to save afterwards.</div></div>
+                        <div>Changes to the users below take effect at once. <b>Allow access to</b> is a server setting: it takes effect when
+                            you save it. Someone who is not let in does not see the YouTube channel or the YouTube entry in their settings, and
+                            cannot follow creators or search; what they followed stays stored. Administrators are not exempt.</div></div>
+                    <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">lock_open</span>Access</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Allow access to</b><span>With <b>Selected users</b>, only the users switched
+                                    on in the <b>Access</b> column below may use YouTube.</span></span>
+                                    <select id="ytUserAccess" data-setting="UserAccess">
+                                        <option value="All">All users</option><option value="Selected">Selected users</option>
+                                    </select></label>
+                            </div>
+                        </div>
+                    </div>
                     <div class="yt-card">
                         <h3><span class="material-icons" aria-hidden="true">group</span>Users</h3>
                         <div class="yt-scroll ytUsers"><div class="yt-empty">Loading…</div></div>
@@ -426,6 +501,23 @@
                     <button type="submit" class="yt-btn is-primary ytSaveSettings"><span class="material-icons" aria-hidden="true">save</span>Save Settings</button>
                 </div>
             </form>
+
+            <div class="yt-modal ytBrowser">
+                <div class="yt-dialog" role="dialog" aria-modal="true" aria-labelledby="ytBrowserTitle">
+                    <header>
+                        <h3 id="ytBrowserTitle">Choose the download folder</h3>
+                        <button type="button" class="yt-btn ytBrowserClose"><span class="material-icons" aria-hidden="true">close</span>Close</button>
+                    </header>
+                    <div class="yt-content">
+                        <p class="yt-here ytBrowserHere"></p>
+                        <p class="yt-note ytBrowserNote" role="status"></p>
+                        <div class="yt-folders ytBrowserList"></div>
+                        <div class="yt-add">
+                            <button type="button" class="yt-btn is-primary ytBrowserChoose"><span class="material-icons" aria-hidden="true">check</span>Use this folder</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
             <div class="yt-modal ytEditor">
                 <div class="yt-dialog" role="dialog" aria-modal="true" aria-labelledby="ytEditorTitle">

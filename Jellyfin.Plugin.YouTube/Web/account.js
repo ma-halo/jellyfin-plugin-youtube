@@ -1,12 +1,16 @@
-// "YouTube" in a user's settings: search YouTube, or follow creators by their address. In the player: a progress bar while a video is downloaded before it plays. On the pages: the
-// day a video came out, its Media Info collected when asked for, and an administrator's button that downloads it.
+// "YouTube" in a user's settings: search for channels to follow, or follow creators by their address. In the player: a progress bar while a video is downloaded before it plays. On the pages: the
+// day a video came out, its Media Info collected when asked for, and an administrator's button that downloads it in the
+// quality picked, or stops the download.
 // Everything goes through the plugin with the user's own Jellyfin login; text is only ever set as text.
 (() => {
     'use strict';
     if (window.youTubePluginAccount) return;
     window.youTubePluginAccount = true;
+    // for the folder pages' script, whose "Manage Channels" opens the same dialog as the entry in the user's settings
+    window.youTubePlugin = { manage: after => open(after) };
 
     let overlay = null;
+    let collection = 'YouTube';   // what the collection is called here
     let polling = null;
 
     const element = (tag, parent, text, style) => {
@@ -49,14 +53,24 @@
         polling = null;
     }
 
+    let changed = false;   // whether something was changed since the dialog opened
+    let closed = null;   // told so when it closes
+
     function close() {
         stopPolling();
         overlay?.remove();
         overlay = null;
+        const tell = closed;
+        closed = null;
+        tell?.(changed);
     }
 
-    function open() {
+    // after: called when the dialog closes, with whether anything was changed
+    function open(after) {
         close();
+        changed = false;
+        found = null;
+        closed = typeof after === 'function' ? after : null;
         overlay = element('div', document.body, null,
             'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.75);display:flex;justify-content:center;align-items:flex-start;overflow:auto;padding:3vh 3vw;');
         overlay.className = 'ytAccount';
@@ -90,6 +104,7 @@
         note.textContent = working || 'Working…';
         try {
             const answer = await call(method, path, payload);
+            changed = true;
             note.textContent = done;
             show(body, note, answer);
         } catch (error) {
@@ -98,90 +113,114 @@
         }
     }
 
+    let found = null;   // the channels of the last search, kept while following from them
+
     function show(body, note, me) {
+        collection = me.collection || collection;
         body.textContent = '';
-        searching(body, note, me.search);
+        searching(body, note, me);
         followed(body, note, me);
     }
 
-    const length = seconds => {
-        if (!(seconds > 0)) return '';
-        const total = Math.round(seconds);
-        const two = n => String(n).padStart(2, '0');
-        const hours = Math.floor(total / 3600);
-        const minutes = Math.floor(total / 60) % 60;
-        return hours ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
-    };
+    const subscribers = count => typeof count !== 'number' ? ''
+        : `${new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(count)} subscribers`;
 
-    function searching(body, note, search) {
-        const saved = search.results.length > 0 || search.found > 0;
-        if (!search.enabled && !saved) return;
+    // channels to follow, found by words; "@name" follows that channel at once
+    function searching(body, note, me) {
         const section = element('div', body);
         section.className = 'ytSearch';
-        element('h3', section, 'Search YouTube');
-        if (search.enabled) {
-            const form = element('form', section, null, 'display:flex;gap:.6em;align-items:center;flex-wrap:wrap;');
-            const input = element('input', form, null, 'flex:1;min-width:14em;padding:.6em;box-sizing:border-box;');
-            input.type = 'search';
-            input.className = 'ytQuery';
-            input.maxLength = 100;
-            input.placeholder = 'Search all of YouTube';
-            input.value = search.query || '';
-            button(form, 'Search', () => form.requestSubmit(), true).classList.add('ytFind');
-            form.addEventListener('submit', event => {
-                event.preventDefault();
-                if (input.value.trim()) {
-                    change(body, note, 'POST', 'YouTube/me/search', { Query: input.value },
-                        'Saved under Channels → YouTube → Search results.', 'Searching YouTube…');
+        element('h3', section, 'Search channels');
+        const form = element('form', section, null, 'display:flex;gap:.6em;align-items:center;flex-wrap:wrap;');
+        const input = element('input', form, null, 'flex:1;min-width:14em;padding:.6em;box-sizing:border-box;');
+        input.type = 'search';
+        input.className = 'ytQuery';
+        input.maxLength = 300;
+        input.placeholder = me.search.enabled ? 'Channel name, @name or channel address' : '@name or channel address to follow';
+        input.value = found?.query || '';
+        button(form, 'Search', () => form.requestSubmit(), true).classList.add('ytFind');
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const query = input.value.trim();
+            if (!query) return;
+            const controls = [...body.querySelectorAll('button,input')].filter(n => !n.disabled);
+            controls.forEach(n => { n.disabled = true; });
+            note.textContent = 'Asking YouTube…';
+            try {
+                const answer = await call('POST', 'YouTube/me/creators/search', { Query: query });
+                if (answer.added) {
+                    changed = true;
+                    found = null;
+                    note.textContent = `Following ${answer.added}. Their videos appear under ${answer.me.collection || collection}.`;
+                } else {
+                    found = { query, channels: answer.channels };
+                    note.textContent = answer.channels.length ? '' : 'YouTube found no channels for that.';
                 }
-            });
-            element('p', section, 'In Jellyfin’s own search, start with “yt” (like “yt cats”) to search YouTube from any app.',
-                'font-size:.85em;opacity:.65;');
-        }
-        if (search.results.length) {
-            const list = element('div', section, null, 'max-height:45vh;overflow:auto;border:1px solid #444;border-radius:.3em;');
+                show(body, note, answer.me);
+            } catch (error) {
+                note.textContent = error.message;
+                controls.forEach(n => { n.disabled = false; });
+            }
+        });
+
+        if (found?.channels.length) {
+            const list = element('div', section, null, 'max-height:45vh;overflow:auto;border:1px solid #444;border-radius:.3em;margin-top:.6em;');
             list.className = 'ytResults';
-            for (const video of search.results) {
-                const row = element(video.itemId ? 'a' : 'div', list, null,
-                    'display:flex;align-items:center;gap:.7em;padding:.45em .7em;color:inherit;text-decoration:none;');
-                if (video.itemId) {
-                    row.href = `#/details?id=${encodeURIComponent(video.itemId)}&serverId=${encodeURIComponent(ApiClient.serverId())}`;
-                    row.addEventListener('click', () => setTimeout(close));   // after the link has been followed
+            const mine = new Set(me.creators.map(c => c.channelId));
+            for (const channel of found.channels) {
+                const row = element('div', list, null, 'display:flex;align-items:center;gap:.7em;padding:.5em .7em;');
+                row.dataset.channel = channel.channelId;
+                picture(row, channel.thumbnail);
+                const text = element('div', row, null, 'flex:1;min-width:0;');
+                element('div', text, channel.title);
+                element('div', text, [channel.handle, subscribers(channel.followers)].filter(Boolean).join(' · '), 'font-size:.8em;opacity:.65;');
+                if (channel.description) {
+                    element('div', text, channel.description, 'font-size:.8em;opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;');
                 }
-                if (/^https:\/\//.test(video.thumbnail || '')) {
-                    const image = element('img', row, null, 'width:6em;aspect-ratio:16/9;object-fit:cover;border-radius:.2em;flex:none;');
-                    image.src = video.thumbnail;
-                    image.alt = '';
-                    image.loading = 'lazy';
-                    image.referrerPolicy = 'no-referrer';
+                if (mine.has(channel.channelId)) {
+                    element('span', row, 'Following', 'opacity:.65;flex:none;').className = 'ytFollowing';
+                } else {
+                    button(row, 'Follow', () => change(body, note, 'POST', 'YouTube/me/creators',
+                        { Address: `https://www.youtube.com/channel/${channel.channelId}` },
+                        `Following ${channel.title}. Their videos appear under ${collection}.`, 'Asking YouTube…'), true).classList.add('ytFollowHit');
                 }
-                const text = element('div', row, null, 'min-width:0;');
-                element('div', text, video.title);
-                element('div', text, [video.channel, video.live ? 'Live' : length(video.duration)].filter(Boolean).join(' · '),
-                    'font-size:.8em;opacity:.65;');
             }
         }
-        if (saved) {
-            button(section, 'Clear search results', () => change(body, note, 'DELETE', 'YouTube/me/search', undefined,
-                'Search results cleared.')).classList.add('ytClear');
+        if (me.search.searches > 0) {
+            button(section, 'Delete all video searches', () => confirmClear(keep => change(body, note, 'DELETE',
+                `YouTube/me/search${keep ? '?keepFavourites=true' : ''}`, undefined,
+                keep ? 'Searches deleted; favourites kept.' : 'Searches deleted.'))).classList.add('ytClear');
         }
+    }
+
+    // over the dialog: what to delete, if anything
+    function confirmClear(chosen) {
+        const shade = element('div', overlay, null,
+            'position:fixed;inset:0;z-index:1;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:3vw;');
+        shade.className = 'ytConfirm';
+        const box = element('div', shade, null, 'background:#2a2a2a;border-radius:.5em;width:min(30em,100%);padding:1.4em;box-sizing:border-box;');
+        box.setAttribute('role', 'alertdialog');
+        box.setAttribute('aria-label', 'Delete all video searches?');
+        element('h3', box, 'Delete all video searches?', 'margin-top:0;');
+        element('p', box, '“Keep favourited” keeps the videos and search folders you marked as a favourite; everything else under Recent searches goes.');
+        const row = element('div', box, null, 'display:flex;flex-wrap:wrap;justify-content:flex-end;');
+        const answer = keep => {
+            shade.remove();
+            if (keep !== null) chosen(keep);
+        };
+        const cancel = button(row, 'Cancel', () => answer(null));
+        cancel.classList.add('ytConfirmCancel');
+        button(row, 'Keep favourited', () => answer(true), true).classList.add('ytConfirmKeep');
+        const all = button(row, 'Delete all', () => answer(false));
+        all.classList.add('ytConfirmAll');
+        all.style.background = '#a12622';
+        shade.addEventListener('keydown', event => {
+            if (event.key === 'Escape') answer(null);
+        });
+        cancel.focus();
     }
 
     function followed(body, note, me) {
         element('h3', body, `Creators you follow (${me.creators.length} of ${me.limit})`);
-        const form = element('form', body, null, 'display:flex;gap:.6em;align-items:center;flex-wrap:wrap;');
-        const input = element('input', form, null, 'flex:1;min-width:14em;padding:.6em;box-sizing:border-box;');
-        input.type = 'text';
-        input.className = 'ytAddress';
-        input.placeholder = '@name or a YouTube channel address';
-        button(form, 'Follow', () => form.requestSubmit(), true).classList.add('ytFollow');
-        form.addEventListener('submit', event => {
-            event.preventDefault();
-            if (input.value.trim()) {
-                change(body, note, 'POST', 'YouTube/me/creators', { Address: input.value },
-                    'Added. Their videos appear under Channels → YouTube.', 'Asking YouTube…');
-            }
-        });
         const list = element('div', body, null, 'margin-top:.6em;');
         list.className = 'ytCreators';
         for (const creator of me.creators) {
@@ -363,6 +402,20 @@
     // ── an administrator's download button ──────────────────────────────
     // Beside Play on a video's page: downloads it to the server, whether or not it could be streamed.
 
+    // Whether the signed-in user may use the plugin; asked again every half minute, so that a change of the settings reaches an open page
+    let access = null;
+
+    function allowed() {
+        const user = window.ApiClient?.getCurrentUserId();
+        if (!user) return false;
+        if (access?.user !== user || Date.now() >= access.until) {
+            const asked = { user, yes: access?.user === user ? access.yes : false, until: Date.now() + 30000 };
+            access = asked;
+            call('GET', 'YouTube/me/access').then(answer => { asked.yes = answer?.allowed === true; }).catch(() => { asked.yes = false; });
+        }
+        return access.yes;
+    }
+
     let admin = null;   // the signed-in user, and whether they are an administrator
     let download = null;   // the button of the page shown now
 
@@ -389,12 +442,156 @@
         return state.reason ? `Cannot download: ${state.reason}` : 'Download to the server';
     }
 
+    // ── the dialogs of that button ──────────────────────────────────────
+
+    let dialog = null;   // the one open now
+
+    function closeDialog() {
+        if (!dialog) return;
+        document.removeEventListener('keydown', dialog.key, true);
+        dialog.overlay.remove();
+        dialog = null;
+    }
+
+    function openDialog(entry, heading) {
+        closeDialog();
+        const overlay = element('div', document.body, null,
+            'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.65);display:flex;justify-content:center;align-items:center;padding:3vh 3vw;box-sizing:border-box;');
+        overlay.className = 'ytDialog';
+        const box = element('div', overlay, null,
+            'background:#202020;color:#eee;border-radius:.7em;width:min(28em,100%);max-height:100%;display:flex;flex-direction:column;padding:1.2em 1.3em;box-sizing:border-box;box-shadow:0 .5em 2em rgba(0,0,0,.6);');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        box.setAttribute('aria-label', heading);
+        element('h3', box, heading, 'margin:0 0 .5em;');
+        const line = element('p', box, '', 'margin:0 0 .7em;');
+        const body = element('div', box, null, 'overflow:auto;min-height:0;');
+        const actions = element('div', box, null, 'display:flex;justify-content:flex-end;flex-wrap:wrap;margin-top:.8em;');
+        button(actions, 'Close', closeDialog).classList.add('ytClose');
+        const key = event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeDialog();
+        };
+        document.addEventListener('keydown', key, true);
+        overlay.addEventListener('click', event => {
+            if (event.target === overlay) closeDialog();
+        });
+        dialog = { entry, overlay, line, body, actions, key };
+        actions.firstChild.focus();
+        return dialog;
+    }
+
+    const FORMATS = { h264: 'H.264', vp9: 'VP9', av1: 'AV1' };
+    const named = file => `${file.quality}p ${FORMATS[file.codec] || ''}${file.fps ? ` ${file.fps} fps` : ''}`.trim();
+    const described = option => [
+        `${option.quality}p`, FORMATS[option.codec] || option.codec, option.fps ? `${option.fps} fps` : '', option.hdr ? 'HDR' : '',
+        option.size ? `about ${size(option.size)}` : '',
+    ].filter(Boolean).join(' · ');
+
+    /** Starts a download: in the format picked, or without one as the server's settings say. */
+    async function start(entry, option) {
+        if (entry.sending) return;
+        entry.sending = true;
+        closeDialog();
+        try {
+            const query = option ? `?quality=${option.quality}&codec=${encodeURIComponent(option.codec)}&highFps=${option.highFps}` : '';
+            entry.state = await call('POST', entry.path + query);
+            paint(entry);
+            notice('Downloading to the server. You can leave this page.');
+            entry.due = Date.now() + 1000;
+        } catch (error) {
+            notice(error.message);
+        }
+        entry.sending = false;
+    }
+
+    function choice(parent, title, detail, action) {
+        const node = button(parent, '', action);
+        node.style.cssText = 'display:block;width:100%;margin:0 0 .4em;padding:.6em .9em;text-align:left;';
+        element('div', node, title);
+        if (detail) element('div', node, detail, 'font-size:.8em;font-weight:400;opacity:.7;');
+        return node;
+    }
+
+    async function chooseDialog(entry) {
+        const shown = openDialog(entry, 'Download to the server');
+        const here = entry.state.files || [];
+        shown.line.textContent = here.length ? `On the server: ${here.map(file => `${named(file)} (${size(file.size)})`).join(', ')}` : '';
+        // nothing to be automatic about when there is a copy already
+        let automatic = null;
+        if (entry.state.state !== 'yes') {
+            automatic = choice(shown.body, 'Automatic', 'The quality and format the settings ask for', () => start(entry));
+            automatic.classList.add('ytAutomatic');
+        }
+        const status = element('div', shown.body, 'Looking up what there is…', 'padding:.4em 0;opacity:.75;');
+        let answer;
+        try {
+            answer = await call('GET', `${entry.path}/options`);
+        } catch (error) {
+            if (dialog === shown) status.textContent = error.message;
+            return;
+        }
+        if (dialog !== shown) return;   // closed meanwhile
+        const hidden = answer.hidden ? `${answer.hidden} more not allowed by the download settings.` : '';
+        if (automatic) {
+            automatic.lastChild.textContent = answer.automatic ? `Takes ${described(answer.automatic)}` : 'Nothing fits the download settings';
+            automatic.disabled = !answer.automatic;
+        }
+        status.textContent = answer.options.length ? '' : `Nothing can be picked. ${hidden}`.trim();
+        if (!answer.options.length) return;
+        status.remove();
+        for (const option of answer.options) {
+            const detail = option.downloaded ? 'Already on the server' : [
+                option.replaces ? `Replaces the ${named({ ...option.replaces, quality: option.quality })} copy` : '',
+                option.transcodes ? 'Some players need it transcoded' : '',
+            ].filter(Boolean).join(' · ');
+            const node = choice(shown.body, described(option), detail, () => start(entry, option));
+            node.classList.add('ytOption');
+            node.dataset.quality = option.quality;
+            node.dataset.codec = option.codec;
+            node.dataset.fps = option.fps || '';
+            if (option.downloaded) {
+                node.disabled = true;
+                node.style.opacity = '.5';
+            }
+        }
+        if (hidden) element('div', shown.body, hidden, 'padding:.4em 0;font-size:.85em;opacity:.65;');
+    }
+
+    function stopDialog(entry) {
+        const shown = openDialog(entry, 'Downloading');
+        shown.line.textContent = describe(entry.state);
+        shown.stop = button(shown.actions, 'Stop', async () => {
+            shown.stop.disabled = true;
+            try {
+                entry.state = await call('DELETE', entry.path);
+                entry.due = Date.now() + 1000;
+                paint(entry);
+                closeDialog();
+                notice('Download stopped.');
+            } catch (error) {
+                shown.line.textContent = error.message;
+                shown.stop.disabled = false;
+            }
+        }, true);
+        shown.stop.classList.add('ytStop');
+    }
+
     function paint(entry) {
+        // the progress in an open "Downloading" dialog; once it has ended there is nothing left to stop
+        if (dialog?.stop && dialog.entry === entry) {
+            dialog.line.textContent = describe(entry.state);
+            if (entry.state.state !== 'running') dialog.stop.remove();
+        }
         if (!entry.button) return;
         const icon = { running: 'downloading', yes: 'download_done', failed: 'error_outline' }[entry.state.state] || 'get_app';
         entry.icon.className = `material-icons detailButton-icon ${icon}`;
         entry.percent.textContent = entry.state.state === 'running' ? percent(entry.state) : '';
-        entry.button.title = describe(entry.state);
+        const more = entry.state.state === 'running' ? '. Press to stop'
+            : entry.state.state === 'yes' && !entry.state.reason ? '. Press for other qualities' : '';
+        entry.button.title = describe(entry.state) + more;
         entry.button.setAttribute('aria-label', entry.button.title);
         entry.button.style.opacity = entry.state.state === 'no' && !entry.state.canDownload ? '.45' : '';
     }
@@ -414,8 +611,11 @@
 
     async function look(entry) {
         entry.asking = true;
+        const before = entry.state?.state;
         try {
             entry.state = await call('GET', entry.path);
+            // another quality failed beside the copy that is there: the button alone would not tell
+            if (before === 'running' && entry.state.state === 'yes' && entry.state.error) notice(`The download failed: ${entry.state.error}`);
         } catch {
             // asked again in a while
         }
@@ -425,29 +625,19 @@
         paint(entry);
     }
 
-    async function press(entry) {
+    function press(entry) {
         const { state } = entry;
-        if (state.state === 'running' || state.state === 'yes' || (state.state === 'no' && !state.canDownload)) {
-            notice(describe(state));
-            return;
-        }
-        if (entry.sending) return;
-        entry.sending = true;
-        try {
-            entry.state = await call('POST', entry.path);
-            paint(entry);
-            notice('Downloading to the server. You can leave this page.');
-            entry.due = Date.now() + 1000;
-        } catch (error) {
-            notice(error.message);
-        }
-        entry.sending = false;
+        if (state.state === 'running') stopDialog(entry);
+        // downloading is switched off: only why is left to say
+        else if (state.reason) notice(describe(state));
+        else chooseDialog(entry);
     }
 
     function addDownload() {
-        const user = administrator();
+        const user = allowed() && administrator();
         const item = user && shownItem();
         if (download && (download.item !== item || download.user !== user)) {
+            closeDialog();
             download.button?.remove();
             download = null;
         }
@@ -506,7 +696,7 @@
 
     function writeDates() {
         const user = window.ApiClient?.getCurrentUserId();
-        if (!user) return;
+        if (!user || !allowed()) return;
         if (datesOf !== user) {
             dates.clear();
             datesOf = user;
@@ -528,7 +718,13 @@
     function addEntry() {
         const page = document.querySelector('#myPreferencesMenuPage:not(.hide)');
         const anchor = page?.querySelector('.lnkSubtitlePreferences');
-        if (!anchor || page.querySelector('.lnkYouTubePlugin')) return;
+        if (!anchor) return;
+        // taken away when the user is not (or no longer) let in
+        if (!allowed()) {
+            page.querySelector('.lnkYouTubePlugin')?.remove();
+            return;
+        }
+        if (page.querySelector('.lnkYouTubePlugin')) return;
         const shownUser = new URLSearchParams(window.location.hash.split('?')[1] || '').get('userId');
         if (shownUser && shownUser.replace(/-/g, '') !== ApiClient.getCurrentUserId()?.replace(/-/g, '')) return;
         // a link like the entries around it: a button would bring the browser's own light background

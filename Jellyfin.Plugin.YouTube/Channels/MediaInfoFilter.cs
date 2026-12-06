@@ -37,6 +37,12 @@ public sealed class MediaInfoFilter(
         Describe(source, expected, check, local);
     }
 
+    /// <summary>
+    /// Subtitles are numbered from here, however many streams the picture and the sound make: what an app picks on the
+    /// item's page is the same track when the video plays.
+    /// </summary>
+    public const int FirstSubtitleIndex = 2;
+
     public static void Describe(MediaSourceInfo source, Expected expected, VideoCheck? check, LocalVideo? local)
     {
         source.Name = check?.Files is null || expected.How == Playing.Downloaded
@@ -79,7 +85,21 @@ public sealed class MediaInfoFilter(
             }
         }
 
+        // so that the item's page offers them; the player is given the same ones, with addresses, when it plays
+        streams.AddRange((check?.Subtitles ?? []).Select((s, i) => new MediaStream
+        {
+            Type = MediaStreamType.Subtitle,
+            Index = FirstSubtitleIndex + i,
+            Codec = "subrip",
+            Language = s.Language,
+            Title = s.Label,
+            IsExternal = true,
+            SupportsExternalStream = true,
+        }));
         source.MediaStreams = streams;
+        // Jellyfin Web shows no choice of tracks on an item page whose only source is a placeholder, as every channel
+        // item's is; a source that lists subtitles is given out as an ordinary one (the player is told what plays anyway)
+        if (streams.Any(s => s.Type == MediaStreamType.Subtitle)) source.Type = MediaSourceType.Default;
     }
 
     /// <summary>"YouTube has H264 up to 1080p, AV1 up to 2160p; 2160p at best"</summary>

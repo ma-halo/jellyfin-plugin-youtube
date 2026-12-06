@@ -28,6 +28,16 @@ public sealed class SortDefaults(IDisplayPreferencesManager preferences)
 
     public static readonly SortOrder[] SortOrders = [SortOrder.Descending, SortOrder.Descending, SortOrder.Descending];
 
+    /// <summary>"Recently watched" shows what was played last first: Jellyfin Web's "Date played".</summary>
+    private const string ByPlayed = "DatePlayed,SortName";
+
+    public static readonly ItemSortBy[] PlayedSortBy = [ItemSortBy.DatePlayed, ItemSortBy.SortName];
+
+    public static readonly SortOrder[] PlayedSortOrders = [SortOrder.Descending, SortOrder.Descending];
+
+    // noted once a folder has been given "Date played", so that a later choice of "Release date" stays
+    private static string PlayedKey(Guid folder) => $"ytplugin-{folder:N}-byplayed";
+
     private static readonly Guid WebSettingsId = WebSettings.GetMD5();
 
     private static string ByKey(Guid folder) => $"items-{folder:N}-Folder-sortby";
@@ -55,17 +65,53 @@ public sealed class SortDefaults(IDisplayPreferencesManager preferences)
     public bool Replaces(Guid user, Guid folder, IReadOnlyList<ItemSortBy> sortBy, IReadOnlyList<SortOrder> sortOrder, bool webList)
         => IsUsual(sortBy, sortOrder, webList) && (sortBy.Count == 0 || !ChoseName(Stored(user), folder));
 
-    /// <summary>Stores the default for Jellyfin Web for each of these folders that has no choice yet.</summary>
-    public int Offer(Guid user, IReadOnlyCollection<Guid> folders)
+    private static string ImageKey(Guid folder) => $"items-{folder:N}-Folder-imageType";
+
+    // Jellyfin Web's "Logo" view: wide cards, so that a video's picture is shown whole
+    private const string Wide = "logo";
+
+    /// <summary>
+    /// Stores Jellyfin Web's defaults for each of these folders where the user has made no choice: the wide view, and,
+    /// except for those named in <paramref name="ownOrder"/> (a playlist keeps its order), release date, newest first.
+    /// Those in <paramref name="byPlayed"/> get the date played instead, also once in place of the release date an
+    /// earlier version stored for them. The number of folders something was stored for.
+    /// </summary>
+    public int Offer(Guid user, IReadOnlyCollection<Guid> folders, IReadOnlySet<Guid>? ownOrder = null, IReadOnlySet<Guid>? byPlayed = null)
     {
         var stored = Stored(user);
         var added = 0;
         foreach (var folder in folders)
         {
-            if (!string.IsNullOrEmpty(stored.GetValueOrDefault(ByKey(folder)))) continue;
-            stored[ByKey(folder)] = ByRelease;
-            stored[OrderKey(folder)] = nameof(SortOrder.Descending);
-            added++;
+            var changed = false;
+            if (string.IsNullOrEmpty(stored.GetValueOrDefault(ImageKey(folder))))
+            {
+                stored[ImageKey(folder)] = Wide;
+                changed = true;
+            }
+
+            var current = stored.GetValueOrDefault(ByKey(folder));
+            if (byPlayed?.Contains(folder) == true)
+            {
+                if (stored.GetValueOrDefault(PlayedKey(folder)) is null)
+                {
+                    if (string.IsNullOrEmpty(current) || (current == ByRelease && stored.GetValueOrDefault(OrderKey(folder)) == nameof(SortOrder.Descending)))
+                    {
+                        stored[ByKey(folder)] = ByPlayed;
+                        stored[OrderKey(folder)] = nameof(SortOrder.Descending);
+                    }
+
+                    stored[PlayedKey(folder)] = "1";
+                    changed = true;
+                }
+            }
+            else if (ownOrder?.Contains(folder) != true && string.IsNullOrEmpty(current))
+            {
+                stored[ByKey(folder)] = ByRelease;
+                stored[OrderKey(folder)] = nameof(SortOrder.Descending);
+                changed = true;
+            }
+
+            if (changed) added++;
         }
 
         // the whole set is stored at once

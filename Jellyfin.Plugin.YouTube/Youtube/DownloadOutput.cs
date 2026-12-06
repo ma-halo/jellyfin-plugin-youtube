@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.YouTube.Youtube;
 public sealed record DownloadStep(long Bytes, long? Total);
 
 /// <summary>The finished file, and what is in it.</summary>
-public sealed record Downloaded(string File, int? Width, int? Height, string? Codec);
+public sealed record Downloaded(string File, int? Width, int? Height, string? Codec, int? Fps = null);
 
 /// <summary>
 /// The lines yt-dlp prints while downloading, as asked for by <see cref="Arguments"/>. The picture and the sound are
@@ -19,7 +19,7 @@ public sealed class DownloadOutput
         "--no-simulate", "--progress", "--newline", "--progress-delta", "1",
         "--progress-template", "download:YTP|%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s",
         "--print", "before_dl:YTSIZE|%(filesize,filesize_approx)s",
-        "--print", "after_move:YTFILE|%(width)s|%(height)s|%(vcodec)s|%(filepath)s",
+        "--print", "after_move:YTFILE|%(width)s|%(height)s|%(vcodec)s|%(fps)s|%(filepath)s",
     ];
 
     private readonly Dictionary<string, (long Done, long? Of)> _parts = [];
@@ -38,8 +38,9 @@ public sealed class DownloadOutput
 
         if (line.StartsWith("YTFILE|", StringComparison.Ordinal))
         {
-            var parts = line.Split('|', 5);
-            if (parts.Length == 5) File = new Downloaded(parts[4], (int?)Number(parts[1]), (int?)Number(parts[2]), parts[3] is "NA" or "none" ? null : parts[3]);
+            var parts = line.Split('|', 6);
+            if (parts.Length == 6)
+                File = new Downloaded(parts[5], (int?)Number(parts[1]), (int?)Number(parts[2]), parts[3] is "NA" or "none" ? null : parts[3], (int?)Number(parts[4]));
             return null;
         }
 

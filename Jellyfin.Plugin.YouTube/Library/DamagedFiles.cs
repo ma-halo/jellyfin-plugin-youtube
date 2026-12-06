@@ -89,7 +89,7 @@ public sealed class DamagedFiles(
                 "It is not used. While any proxy is set up, nothing goes to YouTube without one.");
         if (path == folder.OldCookies || parent == folder.Cookies)
             return Of("cookie", path == folder.OldCookies ? "The cookie list of an earlier version" : "A cookie set", "It is not used.");
-        if (parent == folder.Downloads) return Of("download", "The note of a download (" + stem.Split('.')[0] + ")", "The video is not played from this download.");
+        if (parent == downloads.Folder) return Of("download", "The note of a download (" + stem.Split('.')[0] + ")", "The video is not played from this download.");
 
         if (parent == folder.Users && Guid.TryParseExact(stem, "N", out var whole))
         {
@@ -144,7 +144,7 @@ public sealed class DamagedFiles(
         else
         {
             // a download's note is the only record of its video file, which would otherwise stay for ever
-            if (Path.GetDirectoryName(found.Path) == folder.Downloads) folder.Delete(Path.ChangeExtension(found.Path, ".mp4"));
+            if (Path.GetDirectoryName(found.Path) == downloads.Folder) folder.Delete(Path.ChangeExtension(found.Path, ".mp4"));
             folder.Delete(found.Path);
         }
 

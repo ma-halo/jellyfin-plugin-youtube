@@ -7,8 +7,11 @@ namespace Jellyfin.Plugin.YouTube.Library;
 /// <summary>A creator a user follows.</summary>
 public sealed record Creator(string ChannelId, string Title, string? Thumbnail);
 
-/// <summary>What an administrator set for one user. A null leaves the server's setting.</summary>
-public sealed record UserPreferences(bool SearchBlocked = false, int? MinQuality = null, bool? PreferDownload = null)
+/// <summary>
+/// What an administrator set for one user. A null leaves the server's setting. <c>AccessGranted</c> counts only while the
+/// server lets selected users in (see <see cref="Access.UserAccess"/>); damaged preferences grant nothing.
+/// </summary>
+public sealed record UserPreferences(bool SearchBlocked = false, int? MinQuality = null, bool? PreferDownload = null, bool AccessGranted = false)
 {
     public static readonly UserPreferences Default = new();
 }

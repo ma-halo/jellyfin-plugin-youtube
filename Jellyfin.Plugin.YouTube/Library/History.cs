@@ -21,7 +21,7 @@ public interface IPlayLog
 /// </summary>
 public sealed class History(
     HistoryStore store, VideoCatalog catalog, UserStore users, CreatorFeeds feeds, SearchStore searches, DownloadStore downloads,
-    Func<int> perCreator, Func<DateTimeOffset>? clock = null) : IPlayLog
+    Func<int> perCreator, Func<DateTimeOffset>? clock = null, Func<bool>? live = null) : IPlayLog
 {
     public const int MostWatched = 50, MostDownloaded = 500;
 
@@ -32,6 +32,9 @@ public sealed class History(
     private static readonly TimeSpan Noted = TimeSpan.FromMinutes(1);
 
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    // none while there is no "Live now" folder
+    private IEnumerable<Video> Live(Feed feed) => live?.Invoke() == false ? [] : feed.Live;
 
     public void Played(ItemId item, TimeSpan position) => _ = Safely(() => WatchedAsync(item, position));
 
@@ -91,13 +94,26 @@ public sealed class History(
             .ConfigureAwait(false);
     }
 
-    /// <summary>Everything one of the two folders shows, the latest first.</summary>
+    /// <summary>Everything one of these folders shows: a history the latest first, "All videos" creator by creator.</summary>
     public IReadOnlyList<Kept> Videos(Guid user, string folderKey) => folderKey switch
     {
         ItemId.WatchedKey => store.Get(user).Watched,
         ItemId.DownloadedKey => store.Get(user).Downloaded.Where(k => downloads.Find(k.Video.Id, 0) is not null).ToList(),
-        _ => [],
+        ItemId.AllKey => Followed(user),
+        // a search's folder, by the key of its term: a video a followed creator also has shows the creator's item
+        _ => searches.Get(user).Of(folderKey)?.Videos.Select(v => new Kept(v, ItemKind.Recording, v.Published ?? default)).ToList() ?? [],
     };
+
+    /// <summary>Everything the folders of the user's creators and "Live now" list.</summary>
+    private List<Kept> Followed(Guid user)
+    {
+        var limit = perCreator();
+        return users.Get(user).Creators.Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>()
+            .SelectMany(f => Live(f).Concat(f.Recordings.Take(limit)))
+            .DistinctBy(v => v.Id)
+            .Select(v => new Kept(v, v.IsLive ? ItemKind.Live : ItemKind.Recording, v.Published ?? default))
+            .ToList();
+    }
 
     /// <summary>
     /// Of those, the ones no other folder lists, which this one therefore has to. A video in both lists belongs to
@@ -126,12 +142,14 @@ public sealed class History(
         {
             if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
             foreach (var video in feed.Recordings.Take(limit)) homes.TryAdd(video.Id, new ItemId(ItemKind.CreatorFolder, user, creator.ChannelId));
-            foreach (var video in feed.Live) homes.TryAdd(video.Id, new ItemId(ItemKind.LiveFolder, user, "all"));
+            foreach (var video in Live(feed)) homes.TryAdd(video.Id, new ItemId(ItemKind.LiveFolder, user, "all"));
         }
 
-        var search = searches.Get(user);
-        foreach (var video in search.Saved) homes.TryAdd(video.Id, new ItemId(ItemKind.SearchFolder, user, ItemId.SavedKey));
-        foreach (var seen in search.Found) homes.TryAdd(seen.Video.Id, new ItemId(ItemKind.SearchFolder, user, ItemId.FoundKey));
+        // the search made first keeps a video that several have
+        foreach (var search in searches.Get(user).Searches.OrderBy(s => s.Made).ThenBy(s => s.Key, StringComparer.Ordinal))
+        {
+            foreach (var video in search.Videos) homes.TryAdd(video.Id, new ItemId(ItemKind.SearchTerm, user, search.Key));
+        }
         return homes;
     }
 

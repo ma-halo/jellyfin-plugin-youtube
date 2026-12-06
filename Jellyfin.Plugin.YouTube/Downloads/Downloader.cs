@@ -8,6 +8,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.YouTube.Downloads;
 
+/// <summary>
+/// What somebody wants of a video: <c>Quality</c>, of what <c>Rules</c> let, preferring the formats in <c>Playable</c>.
+/// <c>Picked</c> is the one they chose themselves. <c>Offered</c> is what YouTube has, when the asker just heard it.
+/// </summary>
+public sealed record DownloadWish(
+    int Quality, DownloadRules Rules, IReadOnlyList<string> Playable, DownloadOption? Picked = null, IReadOnlyList<DownloadOption>? Offered = null);
+
 /// <summary>One download under way, shared by everyone waiting for it.</summary>
 public sealed class DownloadJob
 {
@@ -15,8 +22,9 @@ public sealed class DownloadJob
     private double? _fraction;
     private string _stage = "waiting";
 
-    internal DownloadJob(string videoId, string title, int quality)
+    internal DownloadJob(string videoId, string title, int quality, DownloadOption? picked)
     {
+        Picked = picked;
         VideoId = videoId;
         Title = title;
         Quality = quality;
@@ -28,6 +36,9 @@ public sealed class DownloadJob
 
     /// <summary>The quality asked for.</summary>
     public int Quality { get; }
+
+    /// <summary>What somebody picked; null where the settings choose.</summary>
+    public DownloadOption? Picked { get; }
 
     public Task<LocalVideo> Result { get; internal set; } = null!;
 
@@ -50,6 +61,9 @@ public sealed class DownloadJob
 
     internal HashSet<Guid> WantedBy { get; } = [];
 
+    /// <summary>The largest the settings let it be.</summary>
+    internal long? MaxBytes { get; set; }
+
     /// <summary>Why it was stopped, when the plugin stopped it itself.</summary>
     internal string? Refusal { get; set; }
 
@@ -65,7 +79,10 @@ public sealed class DownloadJob
 }
 
 /// <summary>Downloads videos, one run for everyone who wants the same one. A download nobody wants any more is stopped.</summary>
-public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downloader> logger, Func<string, long?>? freeSpace = null) : IDisposable
+public sealed class Downloader(
+    IYtDlp ytdlp, DownloadStore store, ILogger<Downloader> logger, Func<string, long?>? freeSpace = null,
+    // what YouTube has of a video, from what is stored where it can be
+    Func<string, CancellationToken, Task<IReadOnlyList<DownloadOption>>>? offered = null) : IDisposable
 {
     private const long Spare = 1_000_000_000;   // never filled: Jellyfin's database may live on the same disk
     private readonly Dictionary<string, DownloadJob> _jobs = [];
@@ -75,9 +92,9 @@ public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downlo
     public string? Failure(string videoId) => _failures.GetValueOrDefault(videoId);
 
     /// <summary>A download nobody has to wait for: it runs to its end unless <see cref="Stop"/> is called.</summary>
-    public DownloadJob Keep(string videoId, string title, int quality, int maxHeight, IReadOnlyList<string> codecs)
+    public DownloadJob Keep(string videoId, string title, DownloadWish wish)
     {
-        var job = Join(videoId, title, quality, maxHeight, codecs, Guid.Empty);   // no player ever leaves under this id
+        var job = Join(videoId, title, wish, Guid.Empty);   // no player ever leaves under this id
         _ = job.Result.ContinueWith(
             static failed => _ = failed.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -89,19 +106,25 @@ public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downlo
         get { lock (_jobs) return _jobs.Values.ToList(); }
     }
 
-    /// <summary>Starts downloading, or joins the download of this video that is at least as good.</summary>
-    public DownloadJob Join(string videoId, string title, int quality, int maxHeight, IReadOnlyList<string> codecs, Guid user)
+    /// <summary>
+    /// Starts downloading, or joins the download of this video that is at least as good. Where somebody picked a file,
+    /// only a download of that very one is joined.
+    /// </summary>
+    public DownloadJob Join(string videoId, string title, DownloadWish wish, Guid user)
     {
         lock (_jobs)
         {
-            var key = videoId + "/" + quality;
-            var job = _jobs.Values.Where(j => j.VideoId == videoId && j.Quality >= quality && !j.Stop.IsCancellationRequested).MaxBy(j => j.Quality);
+            var picked = wish.Picked;
+            var quality = picked?.Quality ?? wish.Quality;
+            var key = $"{videoId}/{quality}/{picked?.Codec}/{picked?.HighFps}";
+            var job = _jobs.Values.Where(j => j.VideoId == videoId && !j.Stop.IsCancellationRequested
+                && (picked is null ? j.Quality >= quality : j.Picked == picked)).MaxBy(j => j.Quality);
             if (job is null)
             {
-                job = _jobs[key] = new DownloadJob(videoId, title, quality);
+                job = _jobs[key] = new DownloadJob(videoId, title, quality, picked) { MaxBytes = wish.Rules.MaxBytes };
                 _failures.TryRemove(videoId, out _);
-                DebugLog.Write("download", $"{videoId}: new download, at least {quality}p, up to {Math.Max(maxHeight, quality)}p, preferring [{string.Join(", ", codecs)}], asked by {(user == Guid.Empty ? "an administrator" : DebugLog.User(user))}");
-                job.Result = RunAsync(key, job, new DownloadRequest(videoId, quality, Math.Max(maxHeight, quality), codecs, string.Empty));
+                DebugLog.Write("download", $"{videoId}: new download, {(picked is null ? $"about {quality}p" : $"{Words(picked)} as picked")}, asked by {(user == Guid.Empty ? "an administrator" : DebugLog.User(user))}");
+                job.Result = RunAsync(key, job, wish);
             }
 
             else
@@ -112,6 +135,21 @@ public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downlo
             job.WantedBy.Add(user);
             return job;
         }
+    }
+
+    private static string Words(DownloadOption option)
+        => $"{option.Quality}p {option.Codec} {option.Fps}fps{(option.Hdr ? " HDR" : string.Empty)}";
+
+    private async Task<DownloadOption> ChooseAsync(DownloadJob job, DownloadWish wish)
+    {
+        if (wish.Picked is { } picked) return picked;
+        var all = wish.Offered is { Count: > 0 } known ? known
+            : offered is null ? [] : await offered(job.VideoId, job.Stop.Token).ConfigureAwait(false);
+        var take = wish.Rules.Pick(all, wish.Quality, wish.Playable)
+            ?? throw new ToolError(all.Count == 0 ? "YouTube offers no file of this video that can be downloaded"
+                : "the download settings allow none of the formats YouTube offers of this video");
+        DebugLog.Write("download", $"{job.VideoId}: taking {Words(take)}");
+        return take;
     }
 
     /// <summary>One of those waiting no longer wants it.</summary>
@@ -135,20 +173,32 @@ public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downlo
         }
     }
 
+    /// <summary>Stops every download of a video and waits, not for ever, until they have ended.</summary>
+    public async Task StopAsync(string videoId, CancellationToken cancellationToken)
+    {
+        var ending = Running.Where(j => j.VideoId == videoId).Select(j => (Task)j.Result).ToList();
+        Stop(videoId);
+        // WhenAny: that they end in an error is the point
+        await Task.WhenAny(Task.WhenAll(ending), Task.Delay(TimeSpan.FromSeconds(5), cancellationToken)).ConfigureAwait(false);
+    }
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "cleaning up must not hide the download's own error")]
-    private async Task<LocalVideo> RunAsync(string key, DownloadJob job, DownloadRequest request)
+    private async Task<LocalVideo> RunAsync(string key, DownloadJob job, DownloadWish wish)
     {
         await Task.Yield();   // not while the lock is held
         string? folder = null;
         try
         {
+            if (store.Problem() is { } problem) throw new ToolError(problem);
             var free = Free();
             DebugLog.Write("download", $"{job.VideoId}: {(free is { } bytes ? $"{bytes / 1_000_000} MB free" : "free space unknown")}");
             if (free < Spare) throw new ToolError("there is not enough free disk space to download videos");
+            var take = await ChooseAsync(job, wish).ConfigureAwait(false);
             var clock = Stopwatch.StartNew();
             folder = store.NewTemporary();
-            var file = await ytdlp.DownloadAsync(request with { Folder = folder }, step => Check(job, step), job.Stop.Token).ConfigureAwait(false);
-            var local = store.Add(job.VideoId, job.Title, ResolveParser.Quality(file.Width, file.Height) ?? job.Quality, file.Codec, file.File);
+            var request = new DownloadRequest(job.VideoId, take.Quality, take.Codec, take.HighFps, take.Hdr, folder);
+            var file = await ytdlp.DownloadAsync(request, step => Check(job, step), job.Stop.Token).ConfigureAwait(false);
+            var local = store.Add(job.VideoId, job.Title, ResolveParser.Quality(file.Width, file.Height) ?? take.Quality, file.Codec, file.File, file.Fps ?? take.Fps);
             logger.LogInformation("downloaded video {Video} ({Quality}p, {Size} bytes)", local.VideoId, local.Quality, local.Size);
             DebugLog.Write("download", $"{local.VideoId}: stored {local.Quality}p {local.Codec}, {local.Size} bytes, after {clock.Elapsed.TotalSeconds:0.0}s");
             return local;
@@ -193,6 +243,13 @@ public sealed class Downloader(IYtDlp ytdlp, DownloadStore store, ILogger<Downlo
 
     private void Check(DownloadJob job, DownloadStep step)
     {
+        if (step.Total > job.MaxBytes)
+        {
+            job.Refusal = $"this video is {step.Total / 1_000_000} MB: more than the download settings allow ({job.MaxBytes / 1_000_000} MB)";
+            job.Stop.Cancel();
+            return;
+        }
+
         // putting picture and sound together needs the space a second time
         if (step.Total is { } total && Free() is { } free && free + step.Bytes < 2 * total + Spare)
         {
