@@ -3,3 +3,4 @@ build/
 **/obj/
 **/TestResults/
 dist/
+.creds.*
