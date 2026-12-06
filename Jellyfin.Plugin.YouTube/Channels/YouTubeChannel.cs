@@ -231,7 +231,10 @@ public sealed class YouTubeChannel(
         var resolved = choice.Resolved;
         var live = resolved?.IsLive == true;
         var ticket = tickets.Make(new Ticket(item.Owner, video.Id, live));
-        var address = $"{host.GetApiUrlForLocalAccess(IPAddress.Loopback, allowHttps: false)}/YouTube/stream/{ticket}";
+        // Not GetApiUrlForLocalAccess: it answers with an administrator's published server address when one is set for
+        // local sources ("http://jellyfin", say, without the port), and Jellyfin's own reads of our streams and
+        // subtitles then go to a place that does not answer
+        var address = $"{host.GetLocalApiUrl(IPAddress.Loopback.ToString(), Uri.UriSchemeHttp, host.HttpPort)}/YouTube/stream/{ticket}";
         var local = choice.Local;
         var file = choice.File;
         var source = new MediaSourceInfo
