@@ -403,6 +403,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
 
         serviceCollection.AddSingleton<ChannelFollowing>();
         serviceCollection.AddSingleton<UserScoping>();
+        serviceCollection.AddSingleton<PlaySessions>();
         serviceCollection.AddSingleton(s => new UserAccess(s.GetRequiredService<UserStore>(), () => Settings.UserAccess));
         serviceCollection.Configure<MvcOptions>(options =>
         {

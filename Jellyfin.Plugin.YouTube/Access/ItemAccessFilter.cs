@@ -2,6 +2,7 @@ using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -12,8 +13,12 @@ namespace Jellyfin.Plugin.YouTube.Access;
 /// Applies the visibility rule to every API request that names one of our items. Jellyfin 12.4 does not do it
 /// everywhere: its video and audio stream routes serve an item to anyone who knows the id, signed in or not, and
 /// for our items the answer would be what another user follows and watches.
+/// <para>
+/// Some players ask for the file without a token. Those are told apart by the play session in their request, which
+/// <see cref="PlaySessions"/> remembers as given to an allowed user for that very item.
+/// </para>
 /// </summary>
-public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users, UserAccess access) : IAsyncActionFilter
+public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users, UserAccess access, PlaySessions sessions) : IAsyncActionFilter
 {
     // the "route…" ones are how Jellyfin's subtitle address names them, which asks for no login of its own
     private static readonly HashSet<string> Names =
@@ -40,6 +45,12 @@ public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users
             var user = Guid.TryParse(principal.FindFirst("Jellyfin-UserId")?.Value, out var userId) && userId != Guid.Empty
                 ? users.GetUserById(userId)
                 : null;
+            if (user is null && !isChannel && sessions.UserOf(PlaySessionOf(context.HttpContext.Request), item.Id) is { } sessionUser)
+            {
+                user = users.GetUserById(sessionUser);
+                if (user is not null) DebugLog.Write("access", $"{context.HttpContext.Request.Path} for item {item.Id:N}: no login, but a play session of {user.Username}'s");
+            }
+
             if (user is null && isChannel) continue;   // the channel's own item is no secret, and its images load without a login
             if (user is null)
             {
@@ -66,6 +77,8 @@ public sealed class ItemAccessFilter(ILibraryManager library, IUserManager users
 
         return next();
     }
+
+    private static string? PlaySessionOf(HttpRequest request) => request.Query.TryGetValue("playSessionId", out var value) ? value.ToString() : null;
 
     /// <summary>The ids a request names: in the route, the query string, the bound arguments and the body.</summary>
     private static HashSet<Guid> Candidates(ActionExecutingContext context)
