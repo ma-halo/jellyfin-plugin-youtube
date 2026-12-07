@@ -59,6 +59,13 @@ cannot open its items, follow creators or search (nothing is sent to YouTube for
 stored, and is back when they are let in. Administrators are not exempt: switch yourself on too. Should the settings
 file for this be damaged, the server acts as if *Selected users* were chosen until it is restored or deleted.
 
+**Users → Manage channel access** (on by default) keeps Jellyfin's own channel list of each user in line with that. Jellyfin
+shows a channel to a user who has *Enable access to all channels* in their account, or has that channel ticked. For a user
+without *all channels*, the plugin ticks the YouTube channel (only that one) while they are let in, and unticks it when they
+are not, at startup, when a user's account changes, when the Access setting is saved, and when a switch in the table is
+flipped. Users who have *all channels* are never changed, and no other channel is touched. Switch it off to tick the channel
+yourself.
+
 ### The Videos tab
 
 Every video listed for somebody, from followed creators and from searches, 50 to a page, with search and filters by

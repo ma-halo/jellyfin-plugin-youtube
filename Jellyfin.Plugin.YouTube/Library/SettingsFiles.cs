@@ -33,7 +33,7 @@ public sealed class SettingsFiles(PluginFolder folder)
             nameof(PluginConfiguration.ShowLiveNow), nameof(PluginConfiguration.LiveCheckMinutes), nameof(PluginConfiguration.VideoCheckMinutes),
         ],
         ["search"] = [nameof(PluginConfiguration.EnableSearch), nameof(PluginConfiguration.SearchResults), nameof(PluginConfiguration.WebSearchBox)],
-        ["access"] = [nameof(PluginConfiguration.UserAccess)],
+        ["access"] = [nameof(PluginConfiguration.UserAccess), nameof(PluginConfiguration.ManageChannelAccess)],
         ["logging"] = [nameof(PluginConfiguration.DebugLogging)],
     };
 

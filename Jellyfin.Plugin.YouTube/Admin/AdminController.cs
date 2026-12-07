@@ -34,7 +34,7 @@ public sealed record UserAccessRequest(bool Allowed);
 public sealed class AdminController(
     Tools tools, UserStore users, CreatorFeeds feeds, SyncService sync, IUserManager accounts, MyLibrary library,
     SearchStore searches, SearchService searching, DownloadStore downloads, Downloader downloader, ProxyStore proxies, CookieStore cookies,
-    DamagedFiles damaged, UserAccess access, WebPlugins web, IPluginManager plugins, Branding branding)
+    DamagedFiles damaged, UserAccess access, ChannelAccess channelAccess, WebPlugins web, IPluginManager plugins, Branding branding)
     : ControllerBase
 {
     private static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160, 4320];
@@ -140,13 +140,15 @@ public sealed class AdminController(
     });
 
     [HttpPut("users/{userId:guid}/access")]
-    public Task<ActionResult> SetAccess(Guid userId, [FromBody] UserAccessRequest wanted, CancellationToken cancellationToken) => For(userId, user =>
+    public Task<ActionResult> SetAccess(Guid userId, [FromBody] UserAccessRequest wanted, CancellationToken cancellationToken) => For(userId, async user =>
     {
         DebugLog.Write("admin", $"access for {DebugLog.User(user)}: {(wanted.Allowed ? "let in" : "not let in")} while only selected users are");
-        return users.UpdateAsync(user, data => data with
+        await users.UpdateAsync(user, data => data with
         {
             Preferences = Tidy((data.Preferences ?? UserPreferences.Default) with { AccessGranted = wanted.Allowed }),
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+        // the YouTube channel is ticked or unticked in the user's account to match
+        await channelAccess.ReconcileUserAsync(user, cancellationToken).ConfigureAwait(false);
     });
 
     /// <summary>Preferences that say nothing are not stored.</summary>

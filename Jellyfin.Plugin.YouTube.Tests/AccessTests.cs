@@ -98,7 +98,7 @@ public sealed class AccessTests : IDisposable
     [Fact]
     public void The_setting_is_kept_in_a_group_of_its_own_and_a_damaged_group_lets_selected_users_in_only()
     {
-        Assert.Equal([nameof(PluginConfiguration.UserAccess)], SettingsFiles.Groups["access"]);
+        Assert.Equal([nameof(PluginConfiguration.UserAccess), nameof(PluginConfiguration.ManageChannelAccess)], SettingsFiles.Groups["access"]);
         Assert.Equal(UserAccess.All, new PluginConfiguration().UserAccess);
 
         var settings = new PluginConfiguration();

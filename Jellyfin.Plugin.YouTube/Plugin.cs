@@ -114,6 +114,12 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>Who may use the plugin: <c>All</c> users, or only the <c>Selected</c> ones (each user's <c>AccessGranted</c>).</summary>
     public string UserAccess { get; set; } = Access.UserAccess.All;
 
+    /// <summary>
+    /// Ticks the YouTube channel for the users the Access setting lets in, and unticks it for the others, among the
+    /// channels each user may open. Users with "Enable access to all channels" are left as they are.
+    /// </summary>
+    public bool ManageChannelAccess { get; set; } = true;
+
     /// <summary>Writes every query and decision to YouTube_&lt;date&gt;.log in Jellyfin's log folder.</summary>
     public bool DebugLogging { get; set; }
 
@@ -405,6 +411,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<UserScoping>();
         serviceCollection.AddSingleton<PlaySessions>();
         serviceCollection.AddSingleton(s => new UserAccess(s.GetRequiredService<UserStore>(), () => Settings.UserAccess));
+        serviceCollection.AddSingleton(s => new ChannelAccess(
+            s.GetRequiredService<IUserManager>(), s.GetRequiredService<ILibraryManager>(), s.GetRequiredService<UserAccess>(),
+            () => Settings.ManageChannelAccess, s.GetRequiredService<ILogger<ChannelAccess>>()));
+        serviceCollection.AddHostedService(s => s.GetRequiredService<ChannelAccess>());
         serviceCollection.Configure<MvcOptions>(options =>
         {
             options.Filters.Add<ItemAccessFilter>();
