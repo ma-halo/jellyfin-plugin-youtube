@@ -103,6 +103,28 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public async Task Channels_for_everyone_travel_with_the_server_settings_and_those_only_here_stay()
+    {
+        var from = New();
+        from.Users.Global.Update(_ => [new GlobalCreator(Channel, "Shared", null, Disabled: true)]);
+        var file = Json(from.Backup.Export(["settings"], DateTimeOffset.UtcNow));
+
+        var to = New();
+        to.Users.Global.Update(_ => [new GlobalCreator(Channel, "Shared", null), new GlobalCreator(OtherChannel, "Here", null)]);
+        var review = await to.Backup.ImportAsync(file, null, replace: false, dryRun: true, default);
+        Assert.Equal(1, Part(review, "settings").Updated);
+        Assert.False(to.Users.Global.All()[0].Disabled);
+
+        await to.Backup.ImportAsync(file, null, replace: false, dryRun: false, default);
+        Assert.Equal([(Channel, true), (OtherChannel, false)], to.Users.Global.All().Select(c => (c.ChannelId, c.Disabled)));
+
+        var empty = New();
+        var added = await empty.Backup.ImportAsync(file, null, replace: false, dryRun: false, default);
+        Assert.Equal(1, Part(added, "settings").Added);
+        Assert.True(empty.Users.Global.All().Single().Disabled);
+    }
+
+    [Fact]
     public async Task Everything_arrives_on_another_server_for_the_user_of_the_same_name()
     {
         var (from, _) = await Filled();

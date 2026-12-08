@@ -46,8 +46,27 @@ public sealed class UserStore(PluginFolder folder)
     private readonly SemaphoreSlim _writing = new(1, 1);
     private long _revision = DateTimeOffset.UtcNow.ToUnixTimeSeconds();   // starting at the clock: no cache key repeats after a restart
 
-    /// <summary>Changes whenever anybody's data does.</summary>
-    public long Revision => Interlocked.Read(ref _revision);
+    /// <summary>The channels everyone has besides their own.</summary>
+    public GlobalCreators Global { get; } = new(folder);
+
+    /// <summary>Changes whenever anybody's data does, or the channels for everyone.</summary>
+    public long Revision => Interlocked.Read(ref _revision) + Global.Revision;
+
+    /// <summary>
+    /// The creators whose videos a user has: their own and the channels for everyone. For what is listed and played;
+    /// a user's own list, which they can change, is <see cref="Get"/>.
+    /// </summary>
+    public IReadOnlyList<Creator> Followed(Guid user)
+    {
+        var own = Get(user).Creators;
+        var global = Global.Enabled;
+        return global.Count == 0 ? own : [.. own, .. global.Where(g => own.All(c => c.ChannelId != g.ChannelId))];
+    }
+
+    /// <summary>Every channel somebody has; with <paramref name="accounts"/>, only their own lists count.</summary>
+    public IReadOnlyList<string> ChannelIds(IReadOnlySet<Guid>? accounts = null)
+        => All().Where(u => accounts?.Contains(u.Key) != false).SelectMany(u => u.Value.Creators).Concat(Global.Enabled)
+            .Select(c => c.ChannelId).Distinct().ToList();
 
     private string Part(Guid user, string name) => Path.Combine(folder.UserFolder(user), name + ".json");
 
@@ -152,6 +171,7 @@ public sealed class UserStore(PluginFolder folder)
     public void Reload()
     {
         _users.Clear();
+        Global.Reload();
         Interlocked.Increment(ref _revision);
     }
 

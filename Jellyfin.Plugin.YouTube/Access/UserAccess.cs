@@ -17,4 +17,11 @@ public sealed class UserAccess(UserStore users, Func<string> mode)
 
     /// <summary>Whether the user may use the plugin. Nobody without an account may.</summary>
     public bool Allowed(Guid user) => user != Guid.Empty && (Everyone || users.Get(user).Preferences?.AccessGranted == true);
+
+    /// <summary>
+    /// Of these accounts, those who have folders because of the channels for everyone, though they may have chosen
+    /// nothing themselves. While that file is damaged, those who may have had them.
+    /// </summary>
+    public IReadOnlyList<Guid> GlobalAudience(IEnumerable<Guid> accounts)
+        => users.Global.Enabled.Count > 0 || users.Global.Damaged ? accounts.Where(Allowed).ToList() : [];
 }

@@ -109,7 +109,7 @@ public sealed class MyYouTubeController(
 
     /// <summary>A damaged list is not an empty one: it says nothing about whom the user follows.</summary>
     public static bool FollowsNobody(UserStore users, UserAccess access, Guid user)
-        => access.Allowed(user) && users.Get(user).Creators.Count == 0 && !users.Damaged(user).HasFlag(UserParts.Creators);
+        => access.Allowed(user) && users.Followed(user).Count == 0 && !users.Damaged(user).HasFlag(UserParts.Creators) && !users.Global.Damaged;
 
     [HttpGet]
     public Task<ActionResult> Me() => AsCaller(user => Task.FromResult<object>(View(user, mine.Get(user))));

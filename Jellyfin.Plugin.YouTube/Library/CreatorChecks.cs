@@ -31,9 +31,7 @@ public sealed class CreatorChecks(
     {
         if (ready())
         {
-            var existing = accounts();
-            var followed = users.All().Where(u => existing.Contains(u.Key)).SelectMany(u => u.Value.Creators).Select(c => c.ChannelId)
-                .Distinct().ToList();
+            var followed = users.ChannelIds(accounts());
             var limit = Math.Clamp(settings().VideosPerCreator, 1, 200);
             var done = 0;
             var before = followed.Sum(feeds.Revision);

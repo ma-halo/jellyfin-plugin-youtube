@@ -74,6 +74,12 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     public bool DownloadAv1 { get; set; } = true;
 
+    /// <summary>How many of the newest videos of each channel for everyone are downloaded by themselves; 0 downloads none.</summary>
+    public int AutoDownloadCount { get; set; }
+
+    /// <summary>The largest picture such a download may have (its shorter side).</summary>
+    public int AutoDownloadMaxHeight { get; set; } = 720;
+
     /// <summary>Downloads nobody has watched for this many days are removed; 0 keeps them.</summary>
     public int DownloadKeepDays { get; set; } = 7;
 
@@ -320,6 +326,18 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             // asked for late: only needed once a download runs
             offered: (videoId, cancellationToken) => OfferedAsync(s, videoId, cancellationToken)));
         serviceCollection.AddSingleton<VideoCatalog>();
+        serviceCollection.AddSingleton(s =>
+        {
+            var tools = s.GetRequiredService<Tools>();
+            return new AutoDownloads(
+                s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<DownloadStore>(),
+                s.GetRequiredService<Downloader>(),
+                () => new AutoDownloadSettings(
+                    Settings.AllowDownloads, Settings.AutoDownloadCount, Math.Clamp(Settings.AutoDownloadMaxHeight, 144, 4320),
+                    Math.Clamp(Settings.VideosPerCreator, 1, 200)),
+                () => s.GetRequiredService<Func<Guid, PlayPreferences>>()(Guid.Empty),   // nobody's own settings: the server's
+                () => tools.YtDlpPath is not null, s.GetRequiredService<ILogger<AutoDownloads>>());
+        });
 
         serviceCollection.AddSingleton<PlaybackWatcher>();
         serviceCollection.AddHostedService(s => s.GetRequiredService<PlaybackWatcher>());

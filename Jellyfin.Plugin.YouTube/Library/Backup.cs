@@ -50,7 +50,7 @@ public sealed record BackupOutcome(bool DryRun, IReadOnlyList<PartOutcome> Parts
 public sealed record BackedUpUser(Guid Id, string Name, UserPreferences? Preferences, IReadOnlyList<Creator>? Creators, SearchData? Search);
 
 /// <summary>
-/// What an administrator set up and what users chose, as one file, and back. Not in it: downloaded videos, yt-dlp and
+/// What an administrator set up (the channels for everyone with the server settings) and what users chose, as one file, and back. Not in it: downloaded videos, yt-dlp and
 /// Deno, and what is fetched again anyway (creators' video lists, checks).
 /// <para>
 /// An import goes through the stores, so their rules hold: a damaged file is never written over. Each thing is saved on
@@ -102,9 +102,10 @@ public sealed class Backup(
         var creators = owners.Sum(id => users.Get(id).Creators.Count);
         var secret = folder.Secret() is not null;
         BackupPart Part(string id, int count, string detail) => new(id, Label(id), count, detail);
+        var global = users.Global.All().Count;
         return
         [
-            Part(Settings, 1, "playback, downloads, checks, creators, search and logging"),
+            Part(Settings, 1, $"playback, downloads, checks, creators, search and logging, and {global} channel(s) for everyone"),
             Part(Users, owners.Count, $"{owners.Count} user(s), {creators} followed creator(s)"),
             Part(Proxies, proxies.All().Count, $"{proxies.All().Count} proxy(ies), passwords included"),
             Part(Cookies, cookies.All().Count, $"{cookies.All().Count} cookie set(s)"),
@@ -131,6 +132,8 @@ public sealed class Backup(
             }
 
             file["Settings"] = groups;
+            if (users.Global.Damaged) notes.Add("The channels for everyone are damaged and not in the file.");
+            else file["Channels"] = users.Global.All();
         }
 
         if (wanted.Contains(Users))
@@ -274,7 +277,8 @@ public sealed class Backup(
     private void ImportSettings(Run run)
     {
         var groups = Field(run.File, "Settings") is { ValueKind: JsonValueKind.Object } found ? found.EnumerateObject().ToList() : [];
-        var part = run.Part(Settings, groups.Count);
+        var channels = List(Field(run.File, "Channels"));
+        var part = run.Part(Settings, groups.Count + channels.Count);
         var before = Server.Current;
         var next = JsonSerializer.Deserialize<PluginConfiguration>(JsonSerializer.Serialize(before))!;
         foreach (var group in groups)
@@ -312,6 +316,50 @@ public sealed class Backup(
         }
 
         if (!run.DryRun && part.Updated > 0) Server.Apply(next);
+        ImportChannels(run, part, channels);
+    }
+
+    // with the server settings: the backup's version of a channel wins, and a channel only here stays
+    private void ImportChannels(Run run, PartOutcome part, List<JsonElement> entries)
+    {
+        var next = users.Global.All().ToList();
+        var writes = false;
+        foreach (var entry in entries)
+        {
+            var given = Read<GlobalCreator>(entry);
+            if (given?.Title is null || !YoutubeAddress.IsChannelId(given.ChannelId))
+            {
+                Skip(part, given?.Title ?? "a channel for everyone", "it cannot be read");
+                continue;
+            }
+
+            if (users.Global.Damaged)
+            {
+                Skip(part, given.Title, DamagedHere);
+                continue;
+            }
+
+            var at = next.FindIndex(c => c.ChannelId == given.ChannelId);
+            if (at >= 0 && next[at] == given)
+            {
+                part.Unchanged++;
+                continue;
+            }
+
+            writes = true;
+            if (at < 0)
+            {
+                part.Added++;
+                next.Add(given);
+            }
+            else
+            {
+                part.Updated++;
+                next[at] = given;
+            }
+        }
+
+        if (!run.DryRun && writes) users.Global.Update(_ => next);
     }
 
     /// <summary>The user of this server a backed-up one is: the same id, else the same name.</summary>

@@ -61,9 +61,10 @@ public sealed class VideoIndex(
         }
 
         // followed creators first: their listing says more about a video than a search result does
-        foreach (var (user, data) in users.All().Where(u => existing.Contains(u.Key)))
+        var holding = users.Global.Enabled.Count > 0 ? existing : users.All().Keys.Where(existing.Contains);
+        foreach (var user in holding)
         {
-            foreach (var creator in data.Creators)
+            foreach (var creator in users.Followed(user))
             {
                 if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
                 foreach (var video in (settings().LiveNow ? feed.Live : []).Concat(feed.Recordings.Take(limit))) Add(video, creator.Title, user, follows: true, searched: false);

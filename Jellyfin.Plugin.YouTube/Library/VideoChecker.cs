@@ -33,7 +33,7 @@ public sealed class VideoChecker(
     {
         var limit = settings().VideosPerCreator;
         var now = _clock();
-        return users.All().Values.SelectMany(u => u.Creators).Select(c => c.ChannelId).Distinct()
+        return users.ChannelIds()
             .SelectMany(channel => feeds.Peek(channel)?.Recordings.Take(limit) ?? [])
             .DistinctBy(v => v.Id)
             .Where(v => checks.Get(v.Id) is not { } check || check.RetryAt <= now || check.NeedsSubtitles || check.NeedsDescription)

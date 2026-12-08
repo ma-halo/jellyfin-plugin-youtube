@@ -11,6 +11,7 @@ using Jellyfin.Plugin.YouTube.Streaming;
 using Jellyfin.Plugin.YouTube.Youtube;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Channels;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Channels;
@@ -25,7 +26,7 @@ namespace Jellyfin.Plugin.YouTube.Channels;
 
 /// <summary>
 /// The "YouTube" entry under Channels: for each user, a "Live now" folder, an "All videos" folder and one folder per
-/// creator they follow, plus folders of what they searched for, watched and downloaded.
+/// creator they follow or everyone has, plus folders of what they searched for, watched and downloaded.
 /// A recording is offered as one MP4 file with its subtitles, which most players take as it is, streamed or downloaded
 /// first (see <see cref="PlayPreparer"/>); a live stream as HLS, which Jellyfin repackages.
 /// </summary>
@@ -33,7 +34,7 @@ public sealed class YouTubeChannel(
     UserStore users, CreatorFeeds feeds, SearchStore searches, VideoCatalog catalog, UserScoping scoping, UserAccess access, ItemSalt salt,
     PlayPreparer preparer, DownloadStore downloads, Tickets tickets, IServerApplicationHost host, IMediaEncoder encoder,
     IKeptItems kept, HistoryStore histories, History history, CheckStore checks, Branding branding, IServiceProvider services,
-    ILogger<YouTubeChannel> logger)
+    IUserManager accounts, ILogger<YouTubeChannel> logger)
     : IChannel, IHasCacheKey, IRequiresMediaInfoCallback, ISupportsLatestMedia, ISupportsDelete
 {
     public const string ChannelName = "YouTube";
@@ -70,8 +71,11 @@ public sealed class YouTubeChannel(
 
     public string? GetCacheKey(string? userId)
         => Guid.TryParse(userId, out var user)
-            ? $"{user:N}-{Revisions()}-{users.Get(user).Creators.Sum(c => feeds.Revision(c.ChannelId))}"
-            : $"{Revisions()}-{users.All().Values.SelectMany(u => u.Creators).Sum(c => feeds.Revision(c.ChannelId))}";
+            ? $"{user:N}-{Revisions()}-{users.Followed(user).Sum(c => feeds.Revision(c.ChannelId))}"
+            // an account made or let in has to be in the next answer for everybody, or its folders would be dropped
+            : $"{Revisions()}-{users.ChannelIds().Sum(feeds.Revision)}-{string.Join(',', GlobalAudience().Order()).GetHashCode(StringComparison.Ordinal)}";
+
+    private IReadOnlyList<Guid> GlobalAudience() => access.GlobalAudience(accounts.GetUsers().Select(u => u.Id));
 
     private string Revisions() => $"{users.Revision}-{searches.Revision}-{histories.Revision}-{downloads.Revision}-{(LiveNow ? 1 : 0)}";
 
@@ -90,7 +94,7 @@ public sealed class YouTubeChannel(
         {
             // Without a user (a server task) the answer holds everyone's folders, so that none of them are deleted
             var owners = query.UserId == Guid.Empty
-                ? users.All().Keys.Union(searches.Owners()).Union(histories.Owners()).ToList()
+                ? users.All().Keys.Union(searches.Owners()).Union(histories.Owners()).Union(GlobalAudience()).ToList()
                 : [query.UserId];
             foreach (var owner in owners)
             {
@@ -99,7 +103,7 @@ public sealed class YouTubeChannel(
                 if (unread.Count > 0)
                     items.AddRange(kept.Folders(owner).Where(f => ItemId.Parse(f.Id) is { } id && unread.Contains(id.Kind)));
 
-                var creators = users.Get(owner).Creators;
+                var creators = users.Followed(owner);
                 if (creators.Count > 0)
                 {
                     if (LiveNow) items.Add(Own(new ItemId(ItemKind.LiveFolder, owner, "all"), "Live now"));
@@ -122,12 +126,15 @@ public sealed class YouTubeChannel(
         }
         else if (ItemId.Parse(query.FolderId) is { } folder)
         {
-            // an empty answer would delete what Jellyfin has in the folder
-            var unread = Unread(folder.Owner).Contains(folder.Kind);
+            // A folder's contents depend only on the folder: whoever may open it sees the same items
+            var creators = users.Followed(folder.Owner);
+
+            // an empty answer would delete what Jellyfin has in the folder. A creator still known can be listed anew,
+            // whichever file is damaged
+            var unread = Unread(folder.Owner).Contains(folder.Kind)
+                && !(folder.Kind == ItemKind.CreatorFolder && creators.Any(c => c.ChannelId == folder.Key));
             if (unread) items.AddRange(kept.Inside(query.FolderId));
 
-            // A folder's contents depend only on the folder: whoever may open it sees the same items
-            var creators = users.Get(folder.Owner).Creators;
             if (unread)
             {
                 // listed above
@@ -166,6 +173,9 @@ public sealed class YouTubeChannel(
             }
         }
 
+        // a folder kept for want of a damaged file may also be listed from a good one
+        items = items.DistinctBy(i => i.Id).ToList();
+
         if (DebugLog.On)
         {
             var asked = string.IsNullOrEmpty(query.FolderId) ? "the channel's root"
@@ -180,7 +190,7 @@ public sealed class YouTubeChannel(
     private HashSet<ItemKind> Unread(Guid owner)
     {
         var unread = new HashSet<ItemKind>();
-        if (users.Damaged(owner).HasFlag(UserParts.Creators)) unread.UnionWith([ItemKind.LiveFolder, ItemKind.CreatorFolder, ItemKind.AllFolder]);
+        if (users.Damaged(owner).HasFlag(UserParts.Creators) || users.Global.Damaged) unread.UnionWith([ItemKind.LiveFolder, ItemKind.CreatorFolder, ItemKind.AllFolder]);
         if (searches.Damaged(owner)) unread.UnionWith([ItemKind.SearchFolder, ItemKind.SearchTerm]);
         // what these hold depends on all three
         if (unread.Count > 0 || histories.Damaged(owner)) unread.Add(ItemKind.LibraryFolder);

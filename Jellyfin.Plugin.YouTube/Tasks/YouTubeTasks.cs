@@ -58,8 +58,24 @@ public sealed class CheckVideosTask(VideoChecker checker) : IScheduledTask
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Schedules.Default(Key);
 }
 
+/// <summary>Downloads the newest videos of the channels for everyone.</summary>
+public sealed class AutoDownloadsTask(AutoDownloads automatic) : IScheduledTask
+{
+    public string Name => "Download Channels for Everyone";
+
+    public string Key => Schedules.AutoDownloads;
+
+    public string Description => "Downloads the newest videos of the channels for everyone, as many as the YouTube plugin's settings say. The plugin starts it when something is missing.";
+
+    public string Category => "YouTube";
+
+    public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken) => automatic.RunAsync(progress, cancellationToken);
+
+    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => [];
+}
+
 /// <summary>Removes downloads nobody has watched for as long as the settings say.</summary>
-public sealed class OldDownloadsTask(DownloadStore downloads, SyncService sync) : IScheduledTask
+public sealed class OldDownloadsTask(AutoDownloads downloads, SyncService sync) : IScheduledTask
 {
     public string Name => "Remove Unwatched Downloads";
 
@@ -72,7 +88,7 @@ public sealed class OldDownloadsTask(DownloadStore downloads, SyncService sync) 
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         var days = Plugin.Instance?.Configuration.DownloadKeepDays ?? 0;
-        if (days > 0 && downloads.Prune(TimeSpan.FromDays(days)) > 0) sync.Wake();
+        if (days > 0 && downloads.RemoveUnwatched(TimeSpan.FromDays(days)) > 0) sync.Wake();
         progress.Report(100);
         return Task.CompletedTask;
     }

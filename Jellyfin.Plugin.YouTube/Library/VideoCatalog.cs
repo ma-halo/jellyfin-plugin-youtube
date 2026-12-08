@@ -4,7 +4,7 @@ using Jellyfin.Plugin.YouTube.Youtube;
 namespace Jellyfin.Plugin.YouTube.Library;
 
 /// <summary>
-/// The video behind one of our items, while its owner still follows its creator, has it among search results, or has it
+/// The video behind one of our items, while its owner still has its creator (followed, or for everyone), has it among search results, or has it
 /// in their history.
 /// </summary>
 public sealed class VideoCatalog(UserStore users, CreatorFeeds feeds, SearchStore searches, HistoryStore? history = null)
@@ -17,7 +17,7 @@ public sealed class VideoCatalog(UserStore users, CreatorFeeds feeds, SearchStor
         _ => null,
     };
 
-    private Video? Followed(ItemId item) => users.Get(item.Owner).Creators
+    private Video? Followed(ItemId item) => users.Followed(item.Owner)
         .Select(c => feeds.Peek(c.ChannelId)?.Find(item.Key)).FirstOrDefault(v => v is not null);
 
     // as it was when watched or downloaded: only a recording can still be played from that

@@ -102,6 +102,10 @@
         #youTubeConfigPage .yt-here { margin: 0; font-family: monospace; word-break: break-all; }
         #youTubeConfigPage .yt-creator { display: flex; align-items: center; gap: .8em; padding: .55em 0; border-bottom: 1px solid var(--yt-border); }
         #youTubeConfigPage .yt-creator img { width: 2.2em; height: 2.2em; border-radius: 50%; }
+        #youTubeConfigPage .yt-creator.ytGlobal { flex-wrap: wrap; }
+        #youTubeConfigPage .ytGlobal .yt-label { flex: 1 1 10em; min-width: 0; }
+        #youTubeConfigPage .ytGlobalDownload { display: inline-flex; align-items: center; gap: .5em; color: var(--yt-muted); }
+        #youTubeConfigPage .ytGlobalDownload input { width: 7.5em; }
         #youTubeConfigPage .yt-add { display: flex; gap: .6em; padding-top: .8em; }
         #youTubeConfigPage .yt-add input { flex: 1; min-width: 0; }
         #youTubeConfigPage .yt-card > h3 .yt-spacer { flex: 1; }
@@ -336,7 +340,7 @@
                                 <p class="yt-problem ytPathProblem" id="ytPathProblem" role="alert"></p>
                                 <label class="yt-row"><span class="yt-label"><b>Prefer downloading over streaming</b><span>Every recording is downloaded before it plays. A user's own setting wins over this one.</span></span>
                                     <span class="yt-switch"><input type="checkbox" id="ytPreferDownload" data-setting="PreferDownload"><i></i></span></label>
-                                <label class="yt-row"><span class="yt-label"><b>Delete downloaded videos after (days)</b><span>Counted from when somebody last watched them. 0 keeps them for ever.</span></span>
+                                <label class="yt-row"><span class="yt-label"><b>Delete downloaded videos after (days)</b><span>Counted from when somebody last watched them. 0 keeps them for ever. The newest videos that are downloaded automatically are kept while they are among the newest.</span></span>
                                     <input type="number" id="ytKeepDays" data-setting="DownloadKeepDays" min="0" max="3650"></label>
                             </div>
                         </div>
@@ -397,6 +401,36 @@
 
                 <section class="yt-panel" data-panel="library">
                     <div class="yt-grid">
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">public</span>Channels for everyone</h3>
+                            <div class="yt-body">
+                                <p>Everyone who may use YouTube gets these beside the creators they follow, without counting towards their
+                                    limit. A disabled channel stays in this list and is hidden. Changes here take effect at once.</p>
+                                <div class="ytGlobalList"><div class="yt-empty">Loading…</div></div>
+                                <div class="yt-add">
+                                    <input type="text" class="ytGlobalAddress" placeholder="@name or a YouTube channel address" aria-label="Channel to add for everyone" autocomplete="off">
+                                    <button type="button" class="yt-btn is-primary ytGlobalAdd"><span class="material-icons" aria-hidden="true">add</span>Add channel</button>
+                                </div>
+                                <p class="yt-note ytGlobalNote" role="status"></p>
+                            </div>
+                        </div>
+                        <div class="yt-card is-wide">
+                            <h3><span class="material-icons" aria-hidden="true">download_for_offline</span>Automatic downloads</h3>
+                            <div class="yt-body">
+                                <p>The newest videos of the channels for everyone can be downloaded before anybody plays them. Needs
+                                    <b>Allow downloading</b>. These two are saved with <b>Save Settings</b>.</p>
+                                <label class="yt-row"><span class="yt-label"><b>Download most recent (default)</b><span>For each channel above that
+                                    has no number of its own. 0 downloads none. No more than <i>Videos listed per creator</i>.</span></span>
+                                    <input type="number" id="ytAutoDownloadCount" data-setting="AutoDownloadCount" min="0" max="200"></label>
+                                <label class="yt-row"><span class="yt-label"><b>Largest quality</b><span>Of automatic downloads. The other
+                                    rules of <i>Downloads → What may be downloaded</i> hold too.</span></span>
+                                    <select id="ytAutoDownloadMaxHeight" data-setting="AutoDownloadMaxHeight" data-number>
+                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
+                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
+                                    </select></label>
+                                <p class="yt-note ytAutoNote"></p>
+                            </div>
+                        </div>
                         <div class="yt-card">
                             <h3><span class="material-icons" aria-hidden="true">search</span>Search</h3>
                             <div class="yt-body">

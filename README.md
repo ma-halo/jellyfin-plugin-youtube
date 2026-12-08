@@ -13,6 +13,7 @@ companion service. Proof of concept.
 - **Subtitles** to pick on a video's page and in the player: the video's own, YouTube's automatic ones, and translations.
 - **Download** a video that is on the server from Jellyfin Web, to the device.
 - **Live streams** play from the live edge.
+- **Channels for everyone**: an administrator can give channels to all users (see below).
 - **Follow** creators: search for channels, type an `@name` or paste an address, or press **Follow channel** on a video.
   A user who follows nobody is told where to do that (Jellyfin Web).
 - **Search** all of YouTube, from Jellyfin's search box (`yt cats`) or the box on a YouTube folder.
@@ -49,6 +50,40 @@ Dashboard → Plugins → YouTube: **Overview**, **Videos** (see below), **Playb
 without transcoding, checking in advance), **Downloads** (allow, the folder to keep them in, prefer over streaming, days to keep; what is stored), **Connection**
 (cookies and proxies, see below), **Creators & Search**, and **Users**: **Allow access to** (see below) and a table of
 users whose **Edit** button manages their creators, search permission and own playback settings.
+
+### Channels for everyone
+
+Settings → **Creators & Search → Channels for everyone**. Add a channel by `@name` or address. Everyone who may use the
+plugin then has its folder, and its videos in **All videos** and **Live now**, as if they followed it: watch positions
+and favourites are each user's own. Changes take effect at once.
+
+- The switch **disables** a channel: it stays in the list, is hidden from everyone and is not checked for new videos.
+- **Remove** takes it off the list. A user who follows the creator themselves keeps it either way.
+- It does not count towards **Creators per user**, and users cannot remove it. It is not listed in their YouTube dialog,
+  which shows only what they follow themselves.
+
+#### Automatic downloads
+
+The newest videos of these channels can be downloaded before anybody plays them. It needs **Allow downloading**.
+
+| Setting | Usual value | |
+|---|---|---|
+| **Download most recent (default)** | 0 (none) | for every channel without a number of its own |
+| **Largest quality** | 720p | of automatic downloads; **What may be downloaded** holds too |
+| **Download most recent**, on each channel | empty (the default) | 0 downloads none of it |
+
+The first two are under **Automatic downloads** and need **Save Settings**; a channel's own number takes effect at once.
+
+- "Most recent" counts recordings as the channel's folder lists them (uploads and finished streams), so no more than
+  **Videos listed per creator**. Each channel shows how many are there, and why one is not.
+- Downloads run one at a time, as the scheduled task **Download Channels for Everyone**, which the plugin starts within
+  about a minute of something being missing. A video that fails is tried again after 1, then 6, then 24 hours; when
+  YouTube asks whether this is a bot, all of them wait half an hour. Stopping the task holds them for an hour.
+- A video with a copy of any quality already on the server is not downloaded again, also after raising the quality.
+- The newest are **not** removed by "Delete downloaded videos after (days)". Once newer videos push one out, it is a
+  download like any other: removed by that rule, or kept for ever when the days are 0.
+- One deleted by hand is downloaded again while it is among the newest: lower the channel's number to stop that.
+- Set the largest quality at least as high as the preferred minimum quality (Playback), or plays will not use the copies.
 
 ### Who may use the plugin
 
@@ -122,6 +157,7 @@ In `<Jellyfin data>/youtube-plugin`, as JSON files, one for each thing, so that 
 | File | Holds |
 |---|---|
 | `settings/<group>.json` | the server's settings: `display`, `playback`, `downloads`, `checks`, `creators`, `search`, `logging` |
+| `global-creators.json` | the channels for everyone (in a backup, part of the server settings) |
 | `users/<user>/preferences.json`, `creators.json`, `search.json`, `history.json` | one user's settings, followed creators, search results, and what they watched and downloaded |
 | `proxies/<id>.json`, `cookies/<id>.json` | one proxy; one cookie set, cookies included |
 | `<download folder>/<video>.<quality>.json` | the note beside each downloaded video (in the folder set under **Downloads**, by default `downloads/` here) |
@@ -139,6 +175,8 @@ the plugin never overwrites it, and takes the cautious side:
 - **User preferences:** the user cannot search. **Followed creators or search results:** their folders and items stay
   in Jellyfin, but cannot be played. **History:** "Recently watched" and "Downloaded" stay as they are, and nothing is
   added to them.
+- **Channels for everyone:** their folders stay, but only users who follow the creator themselves can play the videos,
+  and the list cannot be changed.
 - **Settings:** that group takes cautious values (search off, downloading and checking off, nothing removed, folders at
   their largest), and changes to it are not saved.
 
@@ -211,6 +249,7 @@ Dashboard → Scheduled Tasks → **YouTube**. Each can be run by hand, and show
 | **Check for New Videos** | every 60 minutes by default (at least 10) | Creators & Search → minutes between checks for new videos |
 | **Check for Live Streams** | every 10 minutes by default (at least 2) | → minutes between checks for live streams; never while **Live now folder** is off |
 | **Check Videos in Advance** | every 10 minutes, and after a check for new videos; works through what waits | Playback → checking in advance (off: no schedule), and the pause between videos |
+| **Download Channels for Everyone** | when something is missing (no schedule of its own) | Creators & Search → automatic downloads |
 | **Remove Unwatched Downloads** | every hour | Downloads → days to keep (0: no schedule) |
 | **Update yt-dlp** | daily | the task alone |
 

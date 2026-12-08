@@ -22,11 +22,18 @@ namespace Jellyfin.Plugin.YouTube.Admin;
 /// <summary>What an administrator may set for one user; a null leaves the server's setting.</summary>
 public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? PreferDownload);
 
+/// <summary>Whether a channel for everyone is kept but hidden.</summary>
+public sealed record ChannelSettings(bool Disabled);
+
+/// <summary>How many of a channel's newest videos are downloaded; null leaves the server's setting.</summary>
+public sealed record ChannelDownloadCount(int? Count);
+
 /// <summary>Whether a user is among those let in while the server lets in only selected users.</summary>
 public sealed record UserAccessRequest(bool Allowed);
 
 /// <summary>
-/// For administrators: the state of yt-dlp and installing it, the downloaded videos, and each user's YouTube settings.
+/// For administrators: the state of yt-dlp and installing it, the downloaded videos, the channels for everyone, and each
+/// user's YouTube settings.
 /// </summary>
 [ApiController]
 [Authorize(Policy = Policies.RequiresElevation)]
@@ -34,7 +41,8 @@ public sealed record UserAccessRequest(bool Allowed);
 public sealed class AdminController(
     Tools tools, UserStore users, CreatorFeeds feeds, SyncService sync, IUserManager accounts, MyLibrary library,
     SearchStore searches, SearchService searching, DownloadStore downloads, Downloader downloader, ProxyStore proxies, CookieStore cookies,
-    DamagedFiles damaged, UserAccess access, ChannelAccess channelAccess, WebPlugins web, IPluginManager plugins, Branding branding)
+    DamagedFiles damaged, UserAccess access, ChannelAccess channelAccess, WebPlugins web, IPluginManager plugins, Branding branding,
+    AutoDownloads automatic)
     : ControllerBase
 {
     private static readonly int[] Qualities = [360, 480, 720, 1080, 1440, 2160, 4320];
@@ -44,7 +52,7 @@ public sealed class AdminController(
     public async Task<ActionResult> Status(CancellationToken cancellationToken)
     {
         var everyone = users.All();
-        var followed = everyone.Values.SelectMany(u => u.Creators).DistinctBy(c => c.ChannelId).ToList();
+        var followed = everyone.Values.SelectMany(u => u.Creators).Concat(users.Global.Enabled).DistinctBy(c => c.ChannelId).ToList();
         // the page that asks this saves the folder's name, and checks that it exists
         downloads.MakeOwn();
         var stored = downloads.All();
@@ -102,6 +110,65 @@ public sealed class AdminController(
     [HttpDelete("damaged")]
     public ActionResult DeleteDamaged([FromQuery] string file)
         => damaged.Delete(file) ? Damaged() : NotFound(new { detail = "that is not a damaged file" });
+
+    // ── channels for everyone ───────────────────────────────────────────────
+
+    [HttpGet("channels")]
+    public ActionResult Channels() => Answer(new
+    {
+        users.Global.Damaged,
+        DefaultDownload = Plugin.Instance?.Configuration.AutoDownloadCount ?? 0,
+        DownloadsAllowed = Plugin.Instance?.Configuration.AllowDownloads ?? true,
+        Channels = users.Global.All().OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+            .Select(c => new
+            {
+                c.ChannelId, c.Title, c.Thumbnail, c.Disabled, c.Download, Status = library.Status(c.ChannelId),
+                Automatic = automatic.Of(c),
+            }).ToList(),
+    });
+
+    [HttpPost("channels")]
+    public Task<ActionResult> AddChannel([FromBody] AddCreator request, CancellationToken cancellationToken)
+        => ForEveryone(() => library.AddForEveryoneAsync(request.Address, cancellationToken));
+
+    [HttpPut("channels/{channelId}")]
+    public Task<ActionResult> SetChannel(string channelId, [FromBody] ChannelSettings wanted)
+        => ForEveryone(() =>
+        {
+            library.DisableForEveryone(channelId, wanted.Disabled);
+            return Task.CompletedTask;
+        });
+
+    [HttpPut("channels/{channelId}/downloads")]
+    public Task<ActionResult> SetChannelDownloads(string channelId, [FromBody] ChannelDownloadCount wanted)
+        => ForEveryone(() =>
+        {
+            library.DownloadForEveryone(channelId, wanted.Count);
+            return Task.CompletedTask;
+        });
+
+    [HttpDelete("channels/{channelId}")]
+    public Task<ActionResult> RemoveChannel(string channelId)
+        => ForEveryone(() =>
+        {
+            library.RemoveForEveryone(channelId);
+            return Task.CompletedTask;
+        });
+
+    /// <summary>Changes the channels for everyone and answers with the list as it is then.</summary>
+    private async Task<ActionResult> ForEveryone(Func<Task> act)
+    {
+        try
+        {
+            await act().ConfigureAwait(false);
+        }
+        catch (Refusal refusal)
+        {
+            return StatusCode(refusal.Status, new { detail = refusal.Message });
+        }
+
+        return Channels();
+    }
 
     // ── users ───────────────────────────────────────────────────────────────
 

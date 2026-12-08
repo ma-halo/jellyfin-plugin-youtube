@@ -19,6 +19,9 @@ public static class Schedules
     public const string NewVideos = "YouTubePluginNewVideos", LiveStreams = "YouTubePluginLiveStreams",
         VideoChecks = "YouTubePluginVideoChecks", OldDownloads = "YouTubePluginOldDownloads";
 
+    /// <summary>Not scheduled: started by the plugin when something is to be downloaded.</summary>
+    public const string AutoDownloads = "YouTubePluginAutoDownloads";
+
     /// <summary>How often the tasks run whose interval no setting names.</summary>
     public static readonly TimeSpan ChecksEvery = TimeSpan.FromMinutes(10), CleanEvery = TimeSpan.FromHours(1);
 

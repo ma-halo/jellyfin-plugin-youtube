@@ -187,11 +187,11 @@ public sealed class DownloadStore
         lock (_changing) return Remove(Videos().Values.Where(v => v.VideoId == videoId).ToList()) > 0;
     }
 
-    /// <summary>Removes what nobody has watched for this long.</summary>
-    public int Prune(TimeSpan unwatched)
+    /// <summary>Removes what nobody has watched for this long, but for the videos to <paramref name="keep"/>.</summary>
+    public int Prune(TimeSpan unwatched, Func<string, bool>? keep = null)
     {
         var before = _clock() - unwatched;
-        lock (_changing) return Remove(Videos().Values.Where(v => v.UsedAt < before).ToList());
+        lock (_changing) return Remove(Videos().Values.Where(v => v.UsedAt < before && keep?.Invoke(v.VideoId) != true).ToList());
     }
 
     // call with the lock held

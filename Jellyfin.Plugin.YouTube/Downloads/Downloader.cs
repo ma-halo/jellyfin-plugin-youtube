@@ -84,6 +84,9 @@ public sealed class Downloader(
     // what YouTube has of a video, from what is stored where it can be
     Func<string, CancellationToken, Task<IReadOnlyList<DownloadOption>>>? offered = null) : IDisposable
 {
+    /// <summary>Who waits for a download the plugin makes by itself (see <see cref="AutoDownloads"/>).</summary>
+    public static readonly Guid Automatic = new("a0706d4c-5b1e-4f0e-9d3a-7c2b1e8f4a60");
+
     private const long Spare = 1_000_000_000;   // never filled: Jellyfin's database may live on the same disk
     private readonly Dictionary<string, DownloadJob> _jobs = [];
     private readonly ConcurrentDictionary<string, string> _failures = new(StringComparer.Ordinal);   // since the server started
@@ -123,7 +126,7 @@ public sealed class Downloader(
             {
                 job = _jobs[key] = new DownloadJob(videoId, title, quality, picked) { MaxBytes = wish.Rules.MaxBytes };
                 _failures.TryRemove(videoId, out _);
-                DebugLog.Write("download", $"{videoId}: new download, {(picked is null ? $"about {quality}p" : $"{Words(picked)} as picked")}, asked by {(user == Guid.Empty ? "an administrator" : DebugLog.User(user))}");
+                DebugLog.Write("download", $"{videoId}: new download, {(picked is null ? $"about {quality}p" : $"{Words(picked)} as picked")}, asked by {(user == Guid.Empty ? "an administrator" : user == Automatic ? "the automatic downloads" : DebugLog.User(user))}");
                 job.Result = RunAsync(key, job, wish);
             }
 

@@ -391,7 +391,7 @@ public sealed class SearchService(
 
     private ItemId? HomeOf(Guid user, string videoId, int perCreator)
     {
-        foreach (var creator in users.Get(user).Creators)
+        foreach (var creator in users.Followed(user))
         {
             if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
             if (feed.Recordings.Take(perCreator).Any(v => v.Id == videoId)) return new ItemId(ItemKind.CreatorFolder, user, creator.ChannelId);
@@ -413,7 +413,7 @@ public sealed class SearchService(
     private Dictionary<string, ShelfItem> Pick(Guid user, IReadOnlyCollection<string> videoIds, int perCreator)
     {
         var data = store.Get(user);
-        var creators = users.Get(user).Creators.Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>().ToList();
+        var creators = users.Followed(user).Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>().ToList();
 
         // an item whose folder no longer holds its video goes at the folder's next listing
         bool Listed(ShelfItem item) => item.Kind switch

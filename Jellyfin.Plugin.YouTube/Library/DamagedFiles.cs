@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.YouTube.Library;
 
 /// <summary>
 /// A damaged file as the settings page shows it. <c>File</c> names it (and is what restoring or deleting it asks for);
-/// <c>Kind</c> is "settings", "user", "proxy", "cookie", "download", "secret" or "other". <c>CopyFrom</c> is when the copy
+/// <c>Kind</c> is "settings", "channels", "user", "proxy", "cookie", "download", "secret" or "other". <c>CopyFrom</c> is when the copy
 /// it can be restored from was saved; null: there is none.
 /// </summary>
 public sealed record Damage(string File, string Kind, string Name, Guid? User, string Problem, string Effect, DateTimeOffset? CopyFrom = null);
@@ -51,6 +51,7 @@ public sealed class DamagedFiles(
     {
         folder.Secret();
         users.All();
+        users.Global.All();
         searches.Owners();
         history?.Owners();
         proxies.All();
@@ -82,6 +83,12 @@ public sealed class DamagedFiles(
             return SettingsFiles.GroupOf(path) is { } group
                 ? Of("settings", char.ToUpperInvariant(group[0]) + group[1..] + " settings", CautiousWords[group] + " Changes to these settings are not saved.")
                 : Of("settings", "The settings file of an earlier version", "Cautious values apply to every setting, and changes are not saved.");
+        }
+
+        if (path == users.Global.File)
+        {
+            return Of("channels", "The channels for everyone", "Their folders stay, but the videos in them cannot be played "
+                + "by users who do not follow the creator themselves, and the list cannot be changed.");
         }
 
         if (path == folder.OldProxies || parent == folder.Proxies)

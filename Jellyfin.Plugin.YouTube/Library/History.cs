@@ -108,7 +108,7 @@ public sealed class History(
     private List<Kept> Followed(Guid user)
     {
         var limit = perCreator();
-        return users.Get(user).Creators.Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>()
+        return users.Followed(user).Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>()
             .SelectMany(f => Live(f).Concat(f.Recordings.Take(limit)))
             .DistinctBy(v => v.Id)
             .Select(v => new Kept(v, v.IsLive ? ItemKind.Live : ItemKind.Recording, v.Published ?? default))
@@ -138,7 +138,7 @@ public sealed class History(
     {
         var homes = new Dictionary<string, ItemId>(StringComparer.Ordinal);
         var limit = perCreator();
-        foreach (var creator in users.Get(user).Creators)
+        foreach (var creator in users.Followed(user))
         {
             if (feeds.Peek(creator.ChannelId) is not { } feed) continue;
             foreach (var video in feed.Recordings.Take(limit)) homes.TryAdd(video.Id, new ItemId(ItemKind.CreatorFolder, user, creator.ChannelId));
@@ -159,7 +159,7 @@ public sealed class History(
     // a creator's list names its videos' creator once, for all of them: kept with each, for when it is gone
     private Video Named(Guid user, Video video) => video.Channel is not null
         ? video
-        : video with { Channel = users.Get(user).Creators.FirstOrDefault(c => feeds.Peek(c.ChannelId)?.Find(video.Id) is not null)?.Title };
+        : video with { Channel = users.Followed(user).FirstOrDefault(c => feeds.Peek(c.ChannelId)?.Find(video.Id) is not null)?.Title };
 
     private static async Task Safely(Func<Task> note)
     {

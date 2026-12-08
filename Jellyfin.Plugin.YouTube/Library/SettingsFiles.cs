@@ -24,7 +24,8 @@ public sealed class SettingsFiles(PluginFolder folder)
             nameof(PluginConfiguration.AllowDownloads), nameof(PluginConfiguration.PreferDownload), nameof(PluginConfiguration.DownloadKeepDays),
             nameof(PluginConfiguration.DownloadPath), nameof(PluginConfiguration.DownloadMaxHeight), nameof(PluginConfiguration.DownloadMaxFps),
             nameof(PluginConfiguration.DownloadMaxMegabytes), nameof(PluginConfiguration.DownloadH264), nameof(PluginConfiguration.DownloadVp9),
-            nameof(PluginConfiguration.DownloadAv1),
+            nameof(PluginConfiguration.DownloadAv1), nameof(PluginConfiguration.AutoDownloadCount),
+            nameof(PluginConfiguration.AutoDownloadMaxHeight),
         ],
         ["checks"] = [nameof(PluginConfiguration.CheckVideos), nameof(PluginConfiguration.CheckIntervalSeconds)],
         ["creators"] =

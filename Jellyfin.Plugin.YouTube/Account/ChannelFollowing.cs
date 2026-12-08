@@ -8,11 +8,11 @@ namespace Jellyfin.Plugin.YouTube.Account;
 public sealed class ChannelFollowing(UserStore users, CreatorFeeds feeds, MyLibrary mine, IYtDlp ytdlp)
 {
     /// <summary>
-    /// Whether the user follows the creator of this video: by its channel's id, else by a followed creator having the
+    /// Whether the user has the creator of this video (followed, or for everyone): by its channel's id, else by such a creator having the
     /// video, else by name (a search of an earlier version kept no ids).
     /// </summary>
     public bool Follows(Guid user, Video video)
-        => users.Get(user).Creators.Any(c => video.ChannelId is { } id
+        => users.Followed(user).Any(c => video.ChannelId is { } id
             ? c.ChannelId == id
             : feeds.Peek(c.ChannelId)?.Find(video.Id) is not null || string.Equals(c.Title, video.Channel, StringComparison.Ordinal));
 

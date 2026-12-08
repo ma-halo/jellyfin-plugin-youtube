@@ -84,6 +84,7 @@ export default function (view) {
         if (name === 'overview') status();
         if (name === 'videos') videos();
         if (name === 'downloads') downloads();
+        if (name === 'library') globals();
         if (name === 'users') users();
         if (name === 'network') network();
         if (name === 'backup') backup();
@@ -429,12 +430,128 @@ export default function (view) {
         backupOutcome(null);
     });
 
+    // ── channels for everyone ───────────────────────────────────────────
+
+    const globalNote = text => { $('.ytGlobalNote').textContent = text; };
+
+    function showGlobals(state) {
+        const box = $('.ytGlobalList');
+        box.textContent = '';
+        if (state.damaged) element('div', box, 'The file of these channels is damaged: see Damaged files at the top.', 'yt-empty');
+        else if (!state.channels.length) element('div', box, 'No channel is shared with everyone yet.', 'yt-empty');
+        for (const channel of state.channels) {
+            const line = element('div', box, null, 'yt-creator ytGlobal');
+            line.dataset.channel = channel.channelId;
+            if (/^https:\/\//.test(channel.thumbnail || '')) {
+                const image = element('img', line);
+                image.src = channel.thumbnail;
+                image.alt = '';
+                image.referrerPolicy = 'no-referrer';
+            }
+            const label = element('div', line, null, 'yt-label');
+            element('b', label, channel.title);
+            const auto = channel.automatic;
+            let words = channel.disabled ? 'Disabled' : channel.status;
+            if (auto.wanted) words += ' · ' + auto.here + ' of ' + auto.wanted + ' downloaded';
+            element('span', label, words);
+            if (auto.problem) element('span', label, 'Not downloaded: ' + auto.problem);
+            const path = 'channels/' + encodeURIComponent(channel.channelId);
+            const downloading = element('label', line, 'Download most recent', 'ytGlobalDownload');
+            const count = element('input', downloading, null, 'ytGlobalCount');
+            count.type = 'number';
+            count.min = '0';
+            count.max = '200';
+            count.placeholder = 'Default: ' + state.defaultDownload;
+            count.value = channel.download ?? '';
+            count.setAttribute('aria-label', 'Most recent videos of ' + channel.title + ' to download');
+            const keep = () => changeGlobal('PUT', path + '/downloads', { Count: count.value === '' ? null : Number(count.value) },
+                channel.title + ': saved.');
+            count.addEventListener('change', keep);
+            count.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();   // not the settings form's to save
+                    count.blur();
+                }
+            });
+            const toggle = element('span', line, null, 'yt-switch');
+            const on = element('input', toggle, null, 'ytGlobalOn');
+            on.type = 'checkbox';
+            on.checked = !channel.disabled;
+            on.setAttribute('aria-label', 'Show ' + channel.title + ' to everyone');
+            on.addEventListener('change', () => changeGlobal('PUT', path, { Disabled: !on.checked },
+                channel.title + (on.checked ? ' enabled.' : ' disabled.')));
+            element('i', toggle);
+            button(line, 'Remove', 'delete', () => {
+                if (window.confirm('Remove ' + channel.title + ' from the channels for everyone? Users who follow it themselves keep it.')) {
+                    changeGlobal('DELETE', path, undefined, channel.title + ' removed.');
+                }
+            }, 'is-danger ytGlobalRemove');
+        }
+        if (!state.downloadsAllowed) element('div', box, 'Allow downloading is off on the Downloads tab: nothing is downloaded.', 'yt-empty');
+        // a channel just added is read right away, and downloads take a while: show how it goes
+        clearTimeout(timer);
+        if (tab === 'library' && state.channels.some(c => !c.disabled && (c.status === 'Not read yet'
+            || (c.automatic.here < c.automatic.wanted && !c.automatic.problem)))) timer = setTimeout(refreshGlobals, 5000);
+    }
+
+    // not over a number being typed
+    function refreshGlobals() {
+        if (document.activeElement?.classList.contains('ytGlobalCount')) timer = setTimeout(refreshGlobals, 5000);
+        else globals();
+    }
+
+    async function globals() {
+        try {
+            showGlobals(await api('GET', 'channels'));
+        } catch (error) {
+            globalNote(error.message);
+        }
+    }
+
+    async function changeGlobal(method, path, body, done, working) {
+        const controls = all('.ytGlobal button, .ytGlobal input, .ytGlobalAdd, .ytGlobalAddress');
+        controls.forEach(n => { n.disabled = true; });
+        globalNote(working || '');
+        let changed = false;
+        try {
+            showGlobals(await api(method, path, body));
+            globalNote(done);
+            changed = true;
+        } catch (error) {
+            globalNote(error.message);
+            await globals();   // a switch goes back to how things are
+        }
+        controls.forEach(n => { n.disabled = false; });
+        return changed;
+    }
+
+    async function addGlobal() {
+        const address = $('.ytGlobalAddress');
+        if (!address.value.trim()) return;
+        // what was typed stays when it is refused, to be put right
+        if (await changeGlobal('POST', 'channels', { Address: address.value }, 'Added.', 'Asking YouTube…')) address.value = '';
+    }
+
+    $('.ytGlobalAdd').addEventListener('click', addGlobal);
+    $('.ytGlobalAddress').addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();   // not the settings form's to save
+            addGlobal();
+        }
+    });
+
     // ── settings ────────────────────────────────────────────────────────
 
     const dirty = state => {
         dock.classList.toggle('is-dirty', state);
         if (state) dock.classList.add('is-shown');
     };
+
+    function autoNote() {
+        $('.ytAutoNote').textContent = Number($('#ytAutoDownloadMaxHeight').value) < Number($('#ytMinQuality').value)
+            ? 'This is below the preferred minimum quality of the Playback tab: plays will not use these copies where something better can be had.'
+            : '';
+    }
 
     function qualityNote() {
         const wanted = Number($('#ytMinQuality').value);
@@ -459,6 +576,7 @@ export default function (view) {
             }
         }
         qualityNote();
+        autoNote();
         pathNote();
         liveNote();
         dirty(false);
@@ -469,6 +587,7 @@ export default function (view) {
         if (event.target.dataset.setting) {
             dirty(true);
             qualityNote();
+            autoNote();
             pathNote();
             liveNote();
         }

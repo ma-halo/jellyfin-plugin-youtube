@@ -23,7 +23,7 @@ public sealed class SyncService(
     UserStore users, CreatorFeeds feeds, SearchStore searches, DownloadStore downloads, CheckStore checks, UserScoping scoping, Tools tools,
     IUserManager accounts, ILibraryManager library, HistoryStore histories, History history, FolderViews views, SortDefaults sorting,
     IUserDataManager userData, ItemSalt salt, Branding branding, ISearchShelf shelf,
-    CreatorChecks reading, ITaskManager tasks, ILogger<SyncService> logger) : BackgroundService
+    CreatorChecks reading, ITaskManager tasks, UserAccess access, AutoDownloads automatic, ILogger<SyncService> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -67,8 +67,8 @@ public sealed class SyncService(
         var settings = Plugin.Instance?.Configuration ?? new PluginConfiguration();
 
         // while somebody's list cannot be read, what it holds is not known: nothing is forgotten
-        var unread = users.All().Keys.Any(u => users.Damaged(u).HasFlag(UserParts.Creators)) || searches.Owners().Any(searches.Damaged)
-            || histories.Owners().Any(histories.Damaged);
+        var unread = users.All().Keys.Any(u => users.Damaged(u).HasFlag(UserParts.Creators)) || users.Global.Damaged
+            || searches.Owners().Any(searches.Damaged) || histories.Owners().Any(histories.Damaged);
         if (!unread && checks.Keep(Listed(users, feeds, searches, histories)) is > 0 and var forgotten)
             DebugLog.Write("check", $"forgot the checks of {forgotten} video(s) the plugin no longer lists");
 
@@ -83,8 +83,12 @@ public sealed class SyncService(
             await reading.FirstReadAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // after the reading: what is new among the channels for everyone is fetched
+        if (_scheduled && automatic.Pending().Count > 0) tasks.QueueIfNotRunning<AutoDownloadsTask>();
+
         await KeepCurrentAsync(Math.Clamp(settings.VideosPerCreator, 1, 200), cancellationToken).ConfigureAwait(false);
-        foreach (var user in users.All().Keys.Union(searches.Owners()).Union(histories.Owners()).Where(existing.Contains).ToList())
+        foreach (var user in users.All().Keys.Union(searches.Owners()).Union(histories.Owners()).Union(access.GlobalAudience(existing))
+                     .Where(existing.Contains).ToList())
         {
             try
             {
@@ -204,7 +208,7 @@ public sealed class SyncService(
     /// <summary>Every video the plugin still has: in a followed creator's feed, among search results, or in a history.</summary>
     public static IReadOnlySet<string> Listed(UserStore users, CreatorFeeds feeds, SearchStore searches, HistoryStore? histories = null)
     {
-        var followed = users.All().Values.SelectMany(u => u.Creators).Select(c => c.ChannelId).Distinct()
+        var followed = users.ChannelIds()
             .Select(feeds.Peek).SelectMany(f => (f?.Videos ?? []).Concat(f?.Streams ?? []));
         var found = searches.Owners().SelectMany(u => searches.Get(u).Videos);
         var remembered = histories?.Owners().SelectMany(u => histories.Get(u).All.Select(k => k.Video)) ?? [];
@@ -259,7 +263,7 @@ public sealed class SyncService(
             .ToList();
         foreach (var owned in videos.GroupBy(i => i.Id.Owner))
         {
-            var creators = users.Get(owned.Key).Creators.Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>().ToList();
+            var creators = users.Followed(owned.Key).Select(c => feeds.Peek(c.ChannelId)).OfType<Feed>().ToList();
             // a live stream's date is left as it is
             var current = owned.Where(i => i.Id.Kind != ItemKind.Live && i.Item.PremiereDate is not null).GroupBy(i => i.Id.Key)
                 .ToDictionary(g => g.Key, g => Utc(g.First().Item.PremiereDate!.Value));
