@@ -1,13 +1,15 @@
-using System.Net;
-using System.Text.Json;
 using Jellyfin.Plugin.YouTube.Account;
+using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Search;
 using Jellyfin.Plugin.YouTube.Streaming;
 using Jellyfin.Plugin.YouTube.Youtube;
 using Jellyfin.Plugin.YouTube.YtDlp;
+using MediaBrowser.Model.Dto;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Net;
+using System.Text.Json;
 using Xunit;
 
 namespace Jellyfin.Plugin.YouTube.Tests;
@@ -226,6 +228,59 @@ public sealed class DownloadServiceTests : IDisposable
         var choice = await Play(Preparer());
         Assert.NotNull(choice.Local);
         Assert.Null(choice.Resolved);
+    }
+
+    [Fact]
+    public async Task A_download_of_any_quality_plays_rather_than_a_stream()
+    {
+        var file = Path.Combine(_store.NewTemporary(), "v.mp4");
+        File.WriteAllText(file, "video");
+        _store.Add(Id, "A video", 144, "avc1", file);
+        VideoCheck? check = null;
+        var preparer = () => new PlayPreparer(_streams, Downloader(), _store, _ => _wanted, NullLogger<PlayPreparer>.Instance, known: _ => check);
+        _wanted = _wanted with { MinQuality = 1080 };
+
+        // nothing noted of it yet: asked, for the subtitles only
+        var choice = await Play(preparer());
+        Assert.Equal((144, true), (choice.Local?.Quality, choice.Resolved is not null));
+
+        check = new VideoCheck(Id, DateTimeOffset.UtcNow, 1080, [], null, null,
+            Subtitles: [new OfferedSubtitle("en", "eng", "English")], Downloads: FakeStreams.Files(1080));
+        _streams.ResolveFails = true;
+        choice = await Play(preparer());
+        Assert.Equal((144, null), (choice.Local?.Quality, choice.Resolved));
+        Assert.Equal(["en"], choice.Subtitles.Select(s => s.Key));
+        Assert.Equal(0, _streams.Prepared);
+    }
+
+    [Fact]
+    public async Task A_download_that_arrives_or_goes_is_noticed_at_the_next_play()
+    {
+        var preparer = Preparer();
+        Assert.Null((await Play(preparer)).Local);
+
+        var file = Path.Combine(_store.NewTemporary(), "v.mp4");
+        File.WriteAllText(file, "video");
+        _store.Add(Id, "A video", 144, "avc1", file);
+        Assert.Equal(144, (await Play(preparer)).Local?.Quality);   // not the answer of a moment ago
+
+        _store.Delete(Id);
+        Assert.Null((await Play(preparer)).Local);
+    }
+
+    [Fact]
+    public void What_Jellyfin_kept_is_dropped_when_it_no_longer_fits_the_downloads()
+    {
+        var folder = Path.Combine("/", "downloads");
+        var copy = Path.Combine(folder, "a.144.mp4");
+        MediaSourceInfo[] stream = [new() { Path = "http://127.0.0.1/YouTube/stream/t/video.mp4", Size = 900 }];
+        MediaSourceInfo[] download = [new() { Path = copy, Size = 5 }];
+        Assert.True(PlaybackFilter.Outdated(stream, copy, 5, folder));
+        Assert.False(PlaybackFilter.Outdated(download, copy, 5, folder));
+        Assert.True(PlaybackFilter.Outdated(download, copy, 6, folder));   // replaced by another of that quality
+        Assert.True(PlaybackFilter.Outdated(download, Path.Combine(folder, "a.720.mp4"), 5, folder));
+        Assert.True(PlaybackFilter.Outdated(download, null, null, folder));   // deleted
+        Assert.False(PlaybackFilter.Outdated(stream, null, null, folder));
     }
 
     [Fact]

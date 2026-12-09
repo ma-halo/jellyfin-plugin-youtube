@@ -36,6 +36,8 @@
         #youTubeConfigPage .yt-body { padding: .4em 1.1em 1em; }
         #youTubeConfigPage .yt-row { display: flex; gap: 1em; align-items: center; justify-content: space-between; padding: .75em 0; border-bottom: 1px solid var(--yt-border); }
         #youTubeConfigPage .yt-row:last-child { border-bottom: 0; }
+        #youTubeConfigPage .yt-order { display: inline-flex; flex: none; gap: .3em; margin-left: auto; }
+        #youTubeConfigPage .yt-order .yt-btn { padding: .3em .45em; }
         #youTubeConfigPage .yt-label { flex: 1; min-width: 0; }
         #youTubeConfigPage .yt-label b { display: block; font-weight: 600; }
         #youTubeConfigPage .yt-label span { display: block; margin-top: .2em; font-size: .85em; line-height: 1.45; color: var(--yt-muted); }
@@ -99,6 +101,9 @@
         #youTubeConfigPage .yt-folders button { display: flex; align-items: center; gap: .6em; width: 100%; padding: .55em .8em; border: 0; border-bottom: 1px solid var(--yt-border); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
         #youTubeConfigPage .yt-folders button:hover, #youTubeConfigPage .yt-folders button:focus-visible { background: var(--yt-surface-2); }
         #youTubeConfigPage .yt-folders .yt-empty { padding: .8em; }
+        #youTubeConfigPage .ytPickList button { flex-direction: column; align-items: flex-start; gap: .15em; }
+        #youTubeConfigPage .ytPickList button:disabled { opacity: .5; cursor: default; }
+        #youTubeConfigPage .ytPickList small { opacity: .7; }
         #youTubeConfigPage .yt-here { margin: 0; font-family: monospace; word-break: break-all; }
         #youTubeConfigPage .yt-creator { display: flex; align-items: center; gap: .8em; padding: .55em 0; border-bottom: 1px solid var(--yt-border); }
         #youTubeConfigPage .yt-creator img { width: 2.2em; height: 2.2em; border-radius: 50%; }
@@ -348,25 +353,41 @@
                             <h3><span class="material-icons" aria-hidden="true">rule</span>What may be downloaded</h3>
                             <div class="yt-body">
                                 <p>For every download: those a play makes and those an administrator picks. Without a pick, the
-                                    <b>preferred quality</b> of the Playback tab is taken, in H.264 and at up to 30 frames where
-                                    YouTube has that.</p>
+                                    <b>preferred quality</b> of the Playback tab is taken, in the first format below that YouTube
+                                    has it in, at the preferred frame rate where that format has it.</p>
                                 <label class="yt-row"><span class="yt-label"><b>Largest resolution</b><span>A preferred quality above this is lowered to it for downloads.</span></span>
                                     <select id="ytDownloadMaxHeight" data-setting="DownloadMaxHeight" data-number>
                                         <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
                                         <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
                                     </select></label>
-                                <label class="yt-row"><span class="yt-label"><b>Frame rates</b><span>YouTube has 50 and 60 only for videos filmed so, mostly from 720p up. Where it has nothing else at a resolution, "up to 30" takes a smaller one.</span></span>
-                                    <select id="ytDownloadMaxFps" data-setting="DownloadMaxFps" data-number>
-                                        <option value="30">Up to 30</option><option value="60">Up to 60</option>
+                                <label class="yt-row"><span class="yt-label"><b>Ignore resolutions below</b><span>The download button on a video's page offers nothing smaller. The Videos tab and plays are not affected.</span></span>
+                                    <select id="ytDownloadMinHeight" data-setting="DownloadMinHeight" data-number>
+                                        <option value="0">Ignore none</option><option value="240">240p</option><option value="360">360p</option><option value="480">480p</option>
+                                        <option value="720">720p</option><option value="1080">1080p</option>
+                                    </select></label>
+                                <label class="yt-row"><span class="yt-label"><b>Preferred frame rate</b><span>24 and 25 count as 30, and 50 as 60. Where the format taken has no file at this rate in that resolution, its other rate is downloaded.</span></span>
+                                    <select id="ytDownloadPreferredFps" data-setting="DownloadPreferredFps" data-number>
+                                        <option value="30">30</option><option value="60">60</option>
                                     </select></label>
                                 <label class="yt-row"><span class="yt-label"><b>Largest file (MB)</b><span>Picture and sound together. Where the file that would be taken is larger, another format of that quality that fits is taken, else a smaller quality. 0 sets no limit.</span></span>
                                     <input type="number" id="ytDownloadMaxMegabytes" data-setting="DownloadMaxMegabytes" min="0" max="1000000"></label>
-                                <label class="yt-row"><span class="yt-label"><b>H.264</b><span>Plays on nearly everything. Up to 1080p.</span></span>
-                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadH264" data-setting="DownloadH264"><i></i></span></label>
-                                <label class="yt-row"><span class="yt-label"><b>VP9</b><span>Up to 8K. H.264 is used when no format is ticked.</span></span>
-                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadVp9" data-setting="DownloadVp9"><i></i></span></label>
-                                <label class="yt-row"><span class="yt-label"><b>AV1</b><span>Up to 8K, in smaller files. Older players cannot show it.</span></span>
-                                    <span class="yt-switch"><input type="checkbox" id="ytDownloadAv1" data-setting="DownloadAv1"><i></i></span></label>
+                                <p>Formats, the preferred one first: move them with the arrows. H.264 is used when none is ticked.</p>
+                                <div class="ytCodecOrder">
+                                    <label class="yt-row" data-codec="h264"><span class="yt-label"><b>H.264</b><span>Plays on nearly everything. Up to 1080p.</span></span>
+                                        <span class="yt-order"><button type="button" class="yt-btn ytUp" title="Prefer H.264 more" aria-label="Move H.264 up"><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
+                                            <button type="button" class="yt-btn ytDown" title="Prefer H.264 less" aria-label="Move H.264 down"><span class="material-icons" aria-hidden="true">arrow_downward</span></button></span>
+                                        <span class="yt-switch"><input type="checkbox" id="ytDownloadH264" data-setting="DownloadH264"><i></i></span></label>
+                                    <label class="yt-row" data-codec="vp9"><span class="yt-label"><b>VP9</b><span>Up to 8K.</span></span>
+                                        <span class="yt-order"><button type="button" class="yt-btn ytUp" title="Prefer VP9 more" aria-label="Move VP9 up"><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
+                                            <button type="button" class="yt-btn ytDown" title="Prefer VP9 less" aria-label="Move VP9 down"><span class="material-icons" aria-hidden="true">arrow_downward</span></button></span>
+                                        <span class="yt-switch"><input type="checkbox" id="ytDownloadVp9" data-setting="DownloadVp9"><i></i></span></label>
+                                    <label class="yt-row" data-codec="av1"><span class="yt-label"><b>AV1</b><span>Up to 8K, in smaller files. Older players cannot show it.</span></span>
+                                        <span class="yt-order"><button type="button" class="yt-btn ytUp" title="Prefer AV1 more" aria-label="Move AV1 up"><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
+                                            <button type="button" class="yt-btn ytDown" title="Prefer AV1 less" aria-label="Move AV1 down"><span class="material-icons" aria-hidden="true">arrow_downward</span></button></span>
+                                        <span class="yt-switch"><input type="checkbox" id="ytDownloadAv1" data-setting="DownloadAv1"><i></i></span></label>
+                                </div>
+                                <input type="hidden" id="ytDownloadCodecOrder" data-setting="DownloadCodecOrder">
+                                <p class="yt-note ytOrderNote" role="status"></p>
                             </div>
                         </div>
                         <div class="yt-card is-wide">
@@ -552,6 +573,20 @@
                         <div class="yt-add">
                             <button type="button" class="yt-btn is-primary ytBrowserChoose"><span class="material-icons" aria-hidden="true">check</span>Use this folder</button>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="yt-modal ytPick">
+                <div class="yt-dialog" role="dialog" aria-modal="true" aria-labelledby="ytPickTitle">
+                    <header>
+                        <h3 id="ytPickTitle">Download to the server</h3>
+                        <button type="button" class="yt-btn ytPickClose"><span class="material-icons" aria-hidden="true">close</span>Close</button>
+                    </header>
+                    <div class="yt-content">
+                        <p class="ytPickVideo"></p>
+                        <div class="yt-folders ytPickList"></div>
+                        <p class="yt-note ytPickNote" role="status"></p>
                     </div>
                 </div>
             </div>

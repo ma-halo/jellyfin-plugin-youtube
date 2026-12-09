@@ -35,8 +35,8 @@ public static class PlayForecast
 
     public static Expected For(VideoCheck? check, PlayPreferences wanted, Func<int, LocalVideo?> download)
     {
-        var quality = check?.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
-        if (download(quality) is { } local)
+        // any copy is played, whatever its quality
+        if (download(0) is { } local)
             return new Expected(Playing.Downloaded, $"Downloaded: plays from this server ({local.Quality}p)");
         if (check?.Files is not { } files)
         {
@@ -45,11 +45,10 @@ public static class PlayForecast
         }
 
         // what a download would give, as far as the settings let it
+        var quality = check.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
         var take = check.Downloads is { } all ? wanted.Downloads.Pick(all, quality, wanted.Codecs) : null;
         var barred = take is null && check.Downloads is { Count: > 0 };
         if (take is not null) quality = Math.Min(quality, take.Quality);
-        if (download(quality) is { } smaller)
-            return new Expected(Playing.Downloaded, $"Downloaded: plays from this server ({smaller.Quality}p)");
 
         var codecs = Codecs.InMp4(wanted.Codecs);
         var usable = check.Sound is null ? [] : files.Where(f => codecs.Contains(f.Codec)).ToList();

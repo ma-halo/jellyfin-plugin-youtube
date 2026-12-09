@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Jellyfin.Plugin.YouTube.Access;
 using Jellyfin.Plugin.YouTube.Diagnostics;
@@ -264,6 +266,9 @@ public sealed class YouTubeChannel(
         };
         var key = local is not null ? $"{video.Id}/download/{local.Quality}/{local.Size}" : $"{video.Id}/{file?.Length}/{resolved?.Height}";
         var probe = await DescribeAsync(source, key, live, resolved?.Bandwidth ?? 5_000_000, cancellationToken).ConfigureAwait(false);
+        // Jellyfin Web puts this in the file's address. A download has the same address as the stream it replaces, and
+        // without it the browser goes on with the parts of the stream it kept
+        source.ETag = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32];
         // the probe knows the length of a stream that ended after the last look
         if (!live) source.RunTimeTicks = video.Duration is { } seconds ? TimeSpan.FromSeconds(seconds).Ticks : probe.RunTimeTicks;
         var size = local?.Size ?? file?.Length;
@@ -275,7 +280,7 @@ public sealed class YouTubeChannel(
         }
 
         var next = Math.Max(MediaInfoFilter.FirstSubtitleIndex, source.MediaStreams.Select(s => s.Index).DefaultIfEmpty(-1).Max() + 1);
-        source.MediaStreams = [.. source.MediaStreams, .. (resolved?.Subtitles ?? []).Select((s, i) => new MediaStream
+        source.MediaStreams = [.. source.MediaStreams, .. choice.Subtitles.Select((s, i) => new MediaStream
         {
             Type = MediaStreamType.Subtitle,
             Index = next + i,

@@ -61,8 +61,13 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>The largest picture a download may have (its shorter side).</summary>
     public int DownloadMaxHeight { get; set; } = 1080;
 
-    /// <summary>The most frames a second a download may have: 30 leaves out YouTube's 50 and 60.</summary>
-    public int DownloadMaxFps { get; set; } = 60;
+    /// <summary>The download button on a video's page offers nothing smaller (its shorter side); 0 offers all.</summary>
+    public int DownloadMinHeight { get; set; } = 480;
+
+    /// <summary>
+    /// The frame rate taken where a video has both: 30 (which counts 24 and 25) or 60 (and 50).
+    /// </summary>
+    public int DownloadPreferredFps { get; set; } = 30;
 
     /// <summary>The largest file a download may be, in MB; 0 sets no limit.</summary>
     public int DownloadMaxMegabytes { get; set; }
@@ -73,6 +78,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool DownloadVp9 { get; set; } = true;
 
     public bool DownloadAv1 { get; set; } = true;
+
+    /// <summary>Those formats, the preferred one first.</summary>
+    public string DownloadCodecOrder { get; set; } = "h264,vp9,av1";
 
     /// <summary>How many of the newest videos of each channel for everyone are downloaded by themselves; 0 downloads none.</summary>
     public int AutoDownloadCount { get; set; }
@@ -235,12 +243,20 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages, IDam
 public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
 {
     /// <summary>
-    /// What a video can be downloaded as: from its media info where that says, else asked of YouTube, and noted there
-    /// when the video has been checked before (one that has not is left for the check, which also tests its files).
+    /// What a video can be downloaded as: from its media info where that says, else asked of YouTube and noted there.
+    /// A video that was never checked is checked first, so that its media info (the subtitles with it) is complete once
+    /// it is downloaded.
     /// </summary>
     private static async Task<IReadOnlyList<DownloadOption>> OfferedAsync(IServiceProvider services, string videoId, CancellationToken cancellationToken)
     {
         var checks = services.GetRequiredService<CheckStore>();
+        if (checks.Get(videoId) is null)
+        {
+            // the title is only for the debug log; a check that fails leaves the question below to be asked
+            await services.GetRequiredService<VideoChecker>()
+                .CheckNowAsync(new Video(videoId, videoId, null, null, null, string.Empty), cancellationToken).ConfigureAwait(false);
+        }
+
         var noted = checks.Get(videoId);
         if (noted is not null && noted.KnowsDownloads(DateTimeOffset.UtcNow)) return noted.Downloads!;
         try
@@ -368,9 +384,9 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                     Codecs.Chosen(server.CodecH264, server.CodecVp9, server.CodecAv1))
                 {
                     Downloads = new DownloadRules(
-                        Math.Clamp(server.DownloadMaxHeight, 144, 4320), server.DownloadMaxFps,
+                        Math.Clamp(server.DownloadMaxHeight, 144, 4320), server.DownloadPreferredFps,
                         server.DownloadMaxMegabytes > 0 ? server.DownloadMaxMegabytes * 1_000_000L : null,
-                        Codecs.Chosen(server.DownloadH264, server.DownloadVp9, server.DownloadAv1)),
+                        Codecs.InOrder(Codecs.Chosen(server.DownloadH264, server.DownloadVp9, server.DownloadAv1), server.DownloadCodecOrder)),
                 };
             };
         });
@@ -383,7 +399,8 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 (video, resolved, streamed) => checks.Learn(video, resolved,
                     streamed ? new FileTest(Codecs.Family(resolved.Video.Codec) ?? string.Empty, resolved.Quality ?? 0, true, null) : null,
                     DateTimeOffset.UtcNow),
-                s.GetRequiredService<History>().Downloaded);
+                s.GetRequiredService<History>().Downloaded,
+                checks.Get);
         });
         serviceCollection.AddSingleton<Func<CheckSettings>>(() => new CheckSettings(
             Settings.CheckVideos, TimeSpan.FromSeconds(Math.Clamp(Settings.CheckIntervalSeconds, 5, 3600)), Math.Clamp(Settings.VideosPerCreator, 1, 200),

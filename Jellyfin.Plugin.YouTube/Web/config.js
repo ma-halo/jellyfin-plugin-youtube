@@ -549,7 +549,7 @@ export default function (view) {
 
     function autoNote() {
         $('.ytAutoNote').textContent = Number($('#ytAutoDownloadMaxHeight').value) < Number($('#ytMinQuality').value)
-            ? 'This is below the preferred minimum quality of the Playback tab: plays will not use these copies where something better can be had.'
+            ? 'This is below the preferred minimum quality of the Playback tab: plays use these copies all the same, and stream nothing better.'
             : '';
     }
 
@@ -558,6 +558,60 @@ export default function (view) {
         const high = $('#ytCodecVp9').checked || $('#ytCodecAv1').checked;
         $('.ytQualityNote').textContent = wanted > 1080 && !high
             ? 'YouTube has H.264 only up to 1080p: larger videos will be downloaded in VP9 or AV1, and players here will transcode them. Tick VP9 or AV1 if your players can show them.'
+            : '';
+    }
+
+    // the download formats are rows in the preferred order; the setting names them in that order
+    const codecRows = () => all('.ytCodecOrder [data-codec]');
+
+    function showCodecOrder() {
+        const wanted = $('#ytDownloadCodecOrder').value.toLowerCase().split(',').map(name => name.trim());
+        const place = row => wanted.includes(row.dataset.codec) ? wanted.indexOf(row.dataset.codec) : wanted.length;
+        // those it does not name follow in the usual order
+        const usual = ['h264', 'vp9', 'av1'];
+        const rows = codecRows().sort((a, b) => place(a) - place(b) || usual.indexOf(a.dataset.codec) - usual.indexOf(b.dataset.codec));
+        for (const row of rows) $('.ytCodecOrder').appendChild(row);
+        arrows();
+    }
+
+    function arrows() {
+        const rows = codecRows();
+        rows.forEach((row, at) => {
+            row.querySelector('.ytUp').disabled = at === 0;
+            row.querySelector('.ytDown').disabled = at === rows.length - 1;
+        });
+    }
+
+    function move(row, up) {
+        const other = up ? row.previousElementSibling : row.nextElementSibling;
+        if (!other) return;
+        if (up) other.before(row);
+        else other.after(row);
+        const field = $('#ytDownloadCodecOrder');
+        field.value = codecRows().map(each => each.dataset.codec).join(',');
+        arrows();
+        // as when something is typed: there is something to save
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        const pressed = row.querySelector(up ? '.ytUp' : '.ytDown');
+        (pressed.disabled ? row.querySelector(up ? '.ytDown' : '.ytUp') : pressed).focus();
+    }
+
+    for (const row of codecRows()) {
+        row.querySelector('.ytUp').addEventListener('click', () => move(row, true));
+        row.querySelector('.ytDown').addEventListener('click', () => move(row, false));
+    }
+
+    // a format that plays without transcoding is taken before one that does not, wherever it stands in the order
+    function orderNote() {
+        const names = { h264: 'H.264', vp9: 'VP9', av1: 'AV1' };
+        const ticked = { h264: $('#ytCodecH264').checked, vp9: $('#ytCodecVp9').checked, av1: $('#ytCodecAv1').checked };
+        const plays = codec => ticked[codec] || (codec === 'h264' && !Object.values(ticked).some(Boolean));
+        const order = codecRows().filter(row => row.querySelector('input').checked).map(row => row.dataset.codec);
+        const last = order.reduce((found, codec, at) => plays(codec) ? at : found, -1);
+        const passed = order.slice(0, Math.max(last, 0)).filter(codec => !plays(codec)).map(codec => names[codec]);
+        const before = order.filter(plays).map(codec => names[codec]);
+        $('.ytOrderNote').textContent = passed.length
+            ? `${passed.join(' and ')} ${passed.length > 1 ? 'are' : 'is'} not ticked under “Plays without transcoding” (Playback tab), so ${before.join(' and ')} ${before.length > 1 ? 'are' : 'is'} taken first where YouTube has the wanted quality in it.`
             : '';
     }
 
@@ -575,6 +629,8 @@ export default function (view) {
                 field.value = value ?? '';
             }
         }
+        showCodecOrder();
+        orderNote();
         qualityNote();
         autoNote();
         pathNote();
@@ -586,6 +642,7 @@ export default function (view) {
     view.querySelector('.youTubeForm').addEventListener('input', event => {
         if (event.target.dataset.setting) {
             dirty(true);
+            orderNote();
             qualityNote();
             autoNote();
             pathNote();
@@ -829,6 +886,76 @@ export default function (view) {
         videos();
     }
 
+    // what a video can be downloaded as: every quality the download settings let, also those the button on a video's
+    // page leaves out
+    const picker = $('.ytPick');
+    let picking = null;   // the list open now
+
+    const FORMATS = { h264: 'H.264', vp9: 'VP9', av1: 'AV1' };
+    const described = option => [
+        quality(option.quality), FORMATS[option.codec] || option.codec, option.fps ? option.fps + ' fps' : '', option.hdr ? 'HDR' : '',
+        option.size ? 'about ' + size(option.size) : '',
+    ].filter(Boolean).join(' · ');
+
+    function closePicker() {
+        picking = null;
+        picker.classList.remove('is-open');
+    }
+
+    async function pickDownload(video) {
+        const asked = picking = {};
+        const path = 'videos/' + encodeURIComponent(video.videoId) + '/download';
+        const list = $('.ytPickList');
+        const note = $('.ytPickNote');
+        $('.ytPickVideo').textContent = video.title;
+        list.textContent = '';
+        note.textContent = 'Looking up what there is…';
+        picker.classList.add('is-open');
+        const choice = (title, detail, query, kind) => {
+            const node = element('button', list, null, kind);
+            node.type = 'button';
+            element('span', node, title);
+            element('small', node, detail);
+            node.addEventListener('click', () => {
+                closePicker();
+                videoAction(node, 'POST', path + query);
+            });
+            return node;
+        };
+        // offered at once: it needs no list
+        const automatic = choice('Automatic', 'The quality and format the settings ask for', '', 'ytPickAutomatic');
+        automatic.focus();
+        let answer;
+        try {
+            answer = await api('GET', path + '/options');
+        } catch (error) {
+            if (picking === asked) note.textContent = error.message;
+            return;
+        }
+        if (picking !== asked) return;   // closed meanwhile
+        automatic.lastChild.textContent = answer.automatic ? 'Takes ' + described(answer.automatic) : 'Nothing fits the download settings';
+        automatic.disabled = !answer.automatic;
+        for (const option of answer.options) {
+            const node = choice(described(option), option.transcodes ? 'Some players need it transcoded' : '',
+                '?quality=' + option.quality + '&codec=' + encodeURIComponent(option.codec) + '&highFps=' + option.highFps, 'ytPickOption');
+            node.dataset.quality = option.quality;
+            node.dataset.codec = option.codec;
+        }
+        const hidden = answer.hidden ? answer.hidden + ' more not allowed by the download settings.' : '';
+        note.textContent = answer.options.length ? hidden : ('Nothing can be picked. ' + hidden).trim();
+    }
+
+    $('.ytPickClose').addEventListener('click', closePicker);
+    picker.addEventListener('click', event => {
+        if (event.target === picker) closePicker();
+    });
+    picker.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            closePicker();
+        }
+    });
+
     function videoCell(row, video) {
         const box = element('div', element('td', row), null, 'yt-video');
         if (/^https:\/\//.test(video.thumbnail || '')) {
@@ -874,8 +1001,7 @@ export default function (view) {
             if (!question || window.confirm(question)) videoAction(event.currentTarget, 'DELETE', 'downloads/' + encodeURIComponent(video.videoId));
         }, 'is-danger ytVideoRemove');
         const fetch = label => {
-            const control = button(cell, label, 'download', event =>
-                videoAction(event.currentTarget, 'POST', 'videos/' + encodeURIComponent(video.videoId) + '/download'), 'is-primary ytVideoFetch');
+            const control = button(cell, label, 'download', () => pickDownload(video), 'is-primary ytVideoFetch');
             control.disabled = !video.canDownload;
             if (!allowed) control.title = 'Downloading is switched off on the Downloads tab';
         };
@@ -1418,6 +1544,7 @@ export default function (view) {
         show(tab);
     });
     view.addEventListener('viewbeforehide', () => {
+        closePicker();
         reclip();
         clearTimeout(timer);
         clearTimeout(typing);

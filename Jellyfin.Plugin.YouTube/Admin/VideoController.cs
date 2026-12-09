@@ -24,6 +24,7 @@ public sealed class VideoController(
     Func<Guid, PlayPreferences> preferences, History history, Downloader downloader, CheckStore checks, VideoChecker checker) : ControllerBase
 {
     private const string SwitchedOff = "downloading is switched off on the Downloads tab";
+    private const string NotListed = "the plugin does not list that video";
     private const int PageSize = 50;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -108,18 +109,33 @@ public sealed class VideoController(
         });
     }
 
-    /// <summary>Starts downloading a video. Stopping or deleting it is <c>DELETE admin/downloads/{videoId}</c>.</summary>
-    [HttpPost("{videoId}/download")]
-    public ActionResult Download(string videoId)
+    /// <summary>What a listed video can be downloaded as under the download settings, every quality they let.</summary>
+    [HttpGet("{videoId}/download/options")]
+    public async Task<ActionResult> VideoOptions(string videoId, CancellationToken cancellationToken)
     {
-        var existing = accounts.GetUsers().Select(u => u.Id).ToHashSet();
-        if (!YoutubeAddress.IsVideoId(videoId) || index.All(existing).FirstOrDefault(v => v.Video.Id == videoId) is not { } listed)
-            return NotFound(new { detail = "the plugin does not list that video" });
+        if (Known(videoId) is not { } listed) return NotFound(new { detail = NotListed });
         if (listed.Video.IsLive) return UnprocessableEntity(new { detail = "a live stream cannot be downloaded" });
         if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
+        return await Options(listed.Video, preferences(Guid.Empty), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Starts downloading a video: the file picked, or with none picked what the server's settings ask for. Stopping or
+    /// deleting it is <c>DELETE admin/downloads/{videoId}</c>.
+    /// </summary>
+    [HttpPost("{videoId}/download")]
+    public ActionResult Download(string videoId, [FromQuery] int? quality = null, [FromQuery] string? codec = null, [FromQuery] bool highFps = false)
+    {
+        if (Known(videoId) is not { } listed) return NotFound(new { detail = NotListed });
+        if (listed.Video.IsLive) return UnprocessableEntity(new { detail = "a live stream cannot be downloaded" });
+        if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
+        var wanted = preferences(Guid.Empty);
+        DownloadOption? picked = null;
+        if ((quality is not null || codec is not null) && Pick(videoId, wanted.Downloads, quality, codec, highFps, out picked) is { } refused) return refused;
         var state = index.Download(videoId).State;
         DebugLog.Write("admin", $"{videoId}: asked to download it{(state is Downloading.Yes or Downloading.Running ? $": already {(state == Downloading.Yes ? "here" : "under way")}" : string.Empty)}");
-        if (state is Downloading.No or Downloading.Failed) Keep(index.Fetch(listed), ItemKind.Recording, listed.Video);
+        if (state is Downloading.No or Downloading.Failed)
+            Keep(picked is null ? index.Fetch(listed) : index.Fetch(listed.Video, picked, wanted), ItemKind.Recording, listed.Video);
         return Answer(new { Started = true });
     }
 
@@ -132,45 +148,15 @@ public sealed class VideoController(
         => Recording(itemId) is { } found ? State(found.Video) : Answer(new { State = "other" });
 
     /// <summary>
-    /// What the video of an item can be downloaded as under the download settings, from its media info: YouTube is
-    /// asked only when that does not say (and then all of it is noted).
+    /// What the video of an item can be downloaded as under the download settings, leaving out what is smaller than
+    /// the button on a video's page offers.
     /// </summary>
     [HttpGet("~/YouTube/admin/items/{itemId:guid}/download/options")]
     public async Task<ActionResult> ItemOptions(Guid itemId, CancellationToken cancellationToken)
     {
         if (Recording(itemId) is not { } found) return NotFound(new { detail = "that is not a YouTube recording the plugin lists" });
         if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
-        var problem = await checker.CheckNowAsync(found.Video, cancellationToken).ConfigureAwait(false);
-        // what was noted before still serves when YouTube cannot be asked now
-        if (checks.Get(found.Video.Id) is not { Downloads: { } all } check)
-            return StatusCode(502, new { detail = problem ?? "what this video can be downloaded as is not known" });
-
-        var wanted = preferences(found.Item.Owner);
-        var rules = wanted.Downloads;
-        var here = index.Download(found.Video.Id).Files;
-        var automatic = rules.Pick(all, index.Wanted(found.Video.Id, wanted), wanted.Codecs);
-        object Row(DownloadOption o) => new
-        {
-            o.Quality,
-            o.Codec,
-            o.Fps,
-            o.HighFps,
-            o.Hdr,
-            o.Size,
-            Downloaded = index.Has(found.Video.Id, o),
-            // one file for each quality: another of the same quality takes its place
-            Replaces = index.Has(found.Video.Id, o) ? null : here.Where(f => f.Quality == o.Quality)
-                .Select(f => new { Codec = Codecs.Family(f.Codec), f.Fps }).FirstOrDefault(),
-            Transcodes = !wanted.Codecs.Contains(o.Codec),
-        };
-
-        return Answer(new
-        {
-            Options = all.Where(rules.Allows).Select(Row),
-            Hidden = all.Count(o => !rules.Allows(o)),
-            Automatic = automatic is null ? null : Row(automatic),
-            check.At,
-        });
+        return await Options(found.Video, OnItemPage(found.Item.Owner), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -182,15 +168,9 @@ public sealed class VideoController(
     {
         if (Recording(itemId) is not { } found) return NotFound(new { detail = "that is not a YouTube recording the plugin lists" });
         if (!index.DownloadsAllowed) return Conflict(new { detail = SwitchedOff });
-        var wanted = preferences(found.Item.Owner);
+        var wanted = OnItemPage(found.Item.Owner);
         DownloadOption? picked = null;
-        if (quality is not null || codec is not null)
-        {
-            // only what the list offered can be asked for
-            picked = checks.Get(found.Video.Id)?.Downloads?.FirstOrDefault(o => o.Quality == quality && o.Codec == codec && o.HighFps == highFps);
-            if (picked is null) return UnprocessableEntity(new { detail = "that is not one of the formats of this video: open the list again" });
-            if (!wanted.Downloads.Allows(picked)) return Conflict(new { detail = "the download settings do not allow that format" });
-        }
+        if ((quality is not null || codec is not null) && Pick(found.Video.Id, wanted.Downloads, quality, codec, highFps, out picked) is { } refused) return refused;
 
         var state = index.Download(found.Video.Id).State;
         var here = picked is null ? state == Downloading.Yes : index.Has(found.Video.Id, picked);
@@ -219,6 +199,61 @@ public sealed class VideoController(
     {
         if (Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var caller) && caller != Guid.Empty)
             history.Follow(job, new ItemId(kind, caller, video.Id), video);
+    }
+
+    /// <summary>The owner's settings for the button on a video's page, which offers nothing below the size set for it.</summary>
+    private PlayPreferences OnItemPage(Guid owner)
+    {
+        var wanted = preferences(owner);
+        return wanted with { Downloads = wanted.Downloads with { MinQuality = Plugin.Instance?.Configuration.DownloadMinHeight ?? 0 } };
+    }
+
+    private Listed? Known(string videoId)
+        => YoutubeAddress.IsVideoId(videoId)
+            ? index.All(accounts.GetUsers().Select(u => u.Id).ToHashSet()).FirstOrDefault(v => v.Video.Id == videoId)
+            : null;
+
+    /// <summary>The list to pick from. From the video's media info: YouTube is asked only when that does not say.</summary>
+    private async Task<ActionResult> Options(Video video, PlayPreferences wanted, CancellationToken cancellationToken)
+    {
+        var problem = await checker.CheckNowAsync(video, cancellationToken).ConfigureAwait(false);
+        // what was noted before still serves when YouTube cannot be asked now
+        if (checks.Get(video.Id) is not { Downloads: { } all } check)
+            return StatusCode(502, new { detail = problem ?? "what this video can be downloaded as is not known" });
+
+        var rules = wanted.Downloads;
+        var here = index.Download(video.Id).Files;
+        var automatic = rules.Pick(all, index.Wanted(video.Id, wanted), wanted.Codecs);
+        object Row(DownloadOption o) => new
+        {
+            o.Quality,
+            o.Codec,
+            o.Fps,
+            o.HighFps,
+            o.Hdr,
+            o.Size,
+            Downloaded = index.Has(video.Id, o),
+            // one file for each quality: another of the same quality takes its place
+            Replaces = index.Has(video.Id, o) ? null : here.Where(f => f.Quality == o.Quality)
+                .Select(f => new { Codec = Codecs.Family(f.Codec), f.Fps }).FirstOrDefault(),
+            Transcodes = !wanted.Codecs.Contains(o.Codec),
+        };
+
+        return Answer(new
+        {
+            Options = rules.Listed(all).Select(Row),
+            Hidden = all.Count(o => !rules.Allows(o)),
+            Automatic = automatic is null ? null : Row(automatic),
+            check.At,
+        });
+    }
+
+    /// <summary>The file picked from the list; else the answer that says why not. Only what the list offered can be asked for.</summary>
+    private ActionResult? Pick(string videoId, DownloadRules rules, int? quality, string? codec, bool highFps, out DownloadOption? picked)
+    {
+        picked = checks.Get(videoId)?.Downloads?.FirstOrDefault(o => o.Quality == quality && o.Codec == codec && o.HighFps == highFps);
+        if (picked is null) return UnprocessableEntity(new { detail = "that is not one of the formats of this video: open the list again" });
+        return rules.Allows(picked) ? null : Conflict(new { detail = "the download settings do not allow that format" });
     }
 
     private (ItemId Item, Video Video)? Recording(Guid itemId)

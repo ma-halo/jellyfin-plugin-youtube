@@ -83,7 +83,7 @@ The first two are under **Automatic downloads** and need **Save Settings**; a ch
 - The newest are **not** removed by "Delete downloaded videos after (days)". Once newer videos push one out, it is a
   download like any other: removed by that rule, or kept for ever when the days are 0.
 - One deleted by hand is downloaded again while it is among the newest: lower the channel's number to stop that.
-- Set the largest quality at least as high as the preferred minimum quality (Playback), or plays will not use the copies.
+- Plays use these copies even where the preferred minimum quality (Playback) is higher.
 
 ### Who may use the plugin
 
@@ -110,21 +110,25 @@ user, download state and media info. For each:
   is disabled or may not open the YouTube channel.
 - **Media info:** whether it has been checked (see "Checking in advance"), and how it can be expected to play with the
   server's settings.
-- **Download:** its state, with **Download**, **Stop**, **Try again** and **Delete**. A download started here uses the
-  server's quality and formats, needs "Allow downloading", carries on without anybody waiting, and is removed like any
+- **Download:** its state, with **Download**, **Stop**, **Try again** and **Delete**. **Download** lists every quality
+  the download settings allow, also those below "Ignore resolutions below"; **Automatic** takes the server's quality and
+  format. A download started here needs "Allow downloading", carries on without anybody waiting, and is removed like any
   other when nobody watches it for the set number of days. Why one failed is remembered until the server restarts.
 
 **Download from a video's page.** In Jellyfin Web, administrators have a download button beside Play on every recording.
 
 - **Pressing it** lists what the video can be downloaded as under the download settings: quality, format (H.264, VP9 or
-  AV1), frame rate and about how large the file will be. **Automatic**, at the top, names the one it would take. A
+  AV1), frame rate and about how large the file will be, leaving out what is below **Ignore resolutions below** (480p at
+  first). **Automatic**, at the top, names the one it would take. A
   format not ticked under "Plays without transcoding" is marked, and so is how many the settings leave out.
 - Every download is an MP4 file, as it is what Jellyfin plays: there is no audio-only download and no other container.
 - There is one file for each quality: picking another of a quality that is there (another format or frame rate)
-  replaces it. Plays use the largest copy that is at least as good as the viewer wants, whatever its format.
+  replaces it. Plays use the largest copy there is, whatever its format and even if it is below the preferred quality; nothing is
+  then streamed.
 - **While it downloads** the button shows the progress. Pressing it opens **Close** and **Stop**. Stopping keeps the
   copies already on the server; anybody waiting to play that download gets the video streamed, where it can be.
-- **When a copy is there** the button says so (quality and size) and still opens the list, to add another.
+- **When a copy is there** the button says so (quality and size) and still opens the list, to add another. The page
+  loads itself again when the download ends, to list the file's tracks.
 
 It needs "Allow downloading". Deleting a download is done on the Videos tab.
 
@@ -135,19 +139,27 @@ Settings → **Downloads → What may be downloaded**, for every download: those
 | Setting | Usual value | |
 |---|---|---|
 | Largest resolution | 1080p | a preferred quality above it is lowered to it |
-| Frame rates | up to 60 | "up to 30" leaves out 50 and 60 |
+| Ignore resolutions below | 480p | for the download button on a video's page only: neither its list nor its **Automatic** takes anything smaller. "Ignore none" offers all. The Videos tab and plays are not affected |
+| Preferred frame rate | 30 | 30 or 60; 24 and 25 count as 30, 50 as 60. Where the format taken has no file at this rate in that resolution, its other rate is downloaded |
 | Largest file (MB) | 0 (no limit) | picture and sound together; where the file that would be taken is larger, another format of that quality that fits is taken (even one that needs transcoding), else a smaller quality. A download whose size only shows once it starts is given up |
-| H.264, VP9, AV1 | all ticked | H.264 when none is |
+| H.264, VP9, AV1 | all ticked, in this order | the preferred one first: move them with the arrows. H.264 when none is ticked |
 
 **Without a pick** the viewer's preferred quality (Playback tab, 720p at first) is taken, else the next larger, else
-the largest below. Among files of that quality: a format that plays without transcoding, then up to 30 frames, then
-not HDR, then H.264 before VP9 before AV1. So with the usual settings: **720p, H.264, 30 frames**.
+the largest below. Among files of that quality, in this order:
 
-**Frame rates** are only what YouTube made. A video filmed at 25 or 30 has no other. For one filmed at 50 or 60 it
-usually has 720p both ways, 1080p and above only at 50 or 60, and 480p and below only at up to 30. So "up to 30" gives
-720p at most for such a video.
+1. a format that plays without transcoding;
+2. not HDR;
+3. the format highest in the list above;
+4. the preferred frame rate.
 
-Where the settings let no download be as good as the preferred quality, a copy or a stream need not be better than what
+So with the usual settings: **720p, H.264, 30 frames**. With AV1 moved to the top, and ticked under "Plays without
+transcoding", it is AV1 even where AV1 has only 60 and H.264 has 30.
+
+**Frame rates** are only what YouTube made. A video filmed at 24, 25 or 30 has no other. For one filmed at 50 or 60 it
+usually has 720p both ways in H.264 and VP9 but only the higher one in AV1, 1080p and above only at 50 or 60, and 480p
+and below only at up to 30.
+
+Where the settings let no download be as good as the preferred quality, a stream need not be better than what
 they do let; where they let none at all, the video is streamed.
 
 ### Where things are stored
@@ -442,13 +454,16 @@ with the first result's picture. Searching a term again brings its folder up to 
 
 Each time a recording is about to play it is checked (`Streaming/PlayPreparer.cs`):
 
-1. A download that is good enough is used.
+1. A **download** on the server is used, whatever its quality (the largest of several), and YouTube is not asked. (A
+   video downloaded without ever having been checked, by an earlier version, is asked about once, for its subtitles.)
 2. It is **streamed** when YouTube has it as an MP4 file in a format ticked under "Plays without transcoding", at the
    preferred minimum quality (or the best YouTube has), and that file answers.
 3. Otherwise, or when downloading is preferred, it is **downloaded** and played from the server's disk. If the download
    fails, whatever can be streamed is.
 
-Live streams are always streamed. With downloading switched off, recordings are only streamed.
+Live streams are always streamed. With downloading switched off, recordings are only streamed (or played from a copy
+already there). A download made or deleted counts from the next play: Jellyfin would otherwise go on with what it was
+told for five minutes, so the plugin makes it ask again.
 
 | What | Offered as | Jellyfin |
 |---|---|---|
@@ -594,6 +609,16 @@ dotnet build Jellyfin.Plugin.YouTube -c Release -o build
 ```
 
 With web-restream's development server (`jellyfin_dev/`): `./jf youtube install`.
+
+## Release
+
+1. Raise `<Version>` in `Jellyfin.Plugin.YouTube/Jellyfin.Plugin.YouTube.csproj`.
+2. `./deploy.py --changelog "What changed"`. It builds, zips, adds the version to the repository's `manifest.json` and
+   uploads both to the web server named in `.creds.contabo` (`IP=`, `USERNAME=`, `PASSWORD=`; kept out of git).
+   `--dry-run` uploads nothing.
+
+Jellyfin repository: `https://download.maha.lol/jellyfin/manifest.json`. What the server's manifest already lists stays,
+and a published version is only overwritten with `--replace`. `generate_manifest.py` does the packaging alone.
 
 ## Interface other tools use
 

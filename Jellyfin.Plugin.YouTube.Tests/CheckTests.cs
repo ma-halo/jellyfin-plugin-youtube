@@ -108,12 +108,12 @@ public sealed class CheckTests : IDisposable
     }
 
     [Fact]
-    public void A_download_that_is_good_enough_is_what_plays()
+    public void A_download_of_any_quality_is_what_plays()
     {
-        var local = new LocalVideo(First, 720, "avc1.4d401f", 1234, "t", Now, Now);
-        var asked = 0;
-        var expected = PlayForecast.For(null, Wanted(), quality => { asked = quality; return local; });
-        Assert.Equal((Playing.Downloaded, 720), (expected.How, asked));
+        var local = new LocalVideo(First, 144, "avc1.4d400c", 1234, "t", Now, Now);
+        var expected = PlayForecast.For(Checked(Answer()), Wanted(), _ => local);
+        Assert.Equal((Playing.Downloaded, "Downloaded: plays from this server (144p)"), (expected.How, expected.Words));
+        Assert.Equal(Playing.Downloaded, PlayForecast.For(null, Wanted(), _ => local).How);
         Assert.Equal(Playing.Unknown, PlayForecast.For(null, Wanted(), _ => null).How);
     }
 
@@ -370,6 +370,11 @@ public sealed class CheckTests : IDisposable
         Assert.Equal(1_081_000, source.Size);
         Assert.Equal([MediaStreamType.Video, MediaStreamType.Audio], source.MediaStreams.Select(s => s.Type));
         Assert.StartsWith("MP4 files: H264 up to 1080p, AV1 up to 2160p; 2160p at best", source.MediaStreams[0].DisplayTitle);
+
+        var downloaded = new MediaSourceInfo { Id = "item", Type = MediaSourceType.Placeholder };
+        var local = new LocalVideo(check.VideoId, 1080, "avc1", 10, null, default, default);
+        MediaInfoFilter.Describe(downloaded, PlayForecast.For(check, Wanted(), _ => local), check, local);
+        Assert.Equal([MediaStreamType.Video, MediaStreamType.Audio], downloaded.MediaStreams.Select(s => s.Type));
 
         var unchecked_ = new MediaSourceInfo { Id = "item", Type = MediaSourceType.Placeholder };
         MediaInfoFilter.Describe(unchecked_, PlayForecast.For(null, Wanted(), _ => null), null, null);

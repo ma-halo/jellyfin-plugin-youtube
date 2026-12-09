@@ -3,6 +3,7 @@ using System.Globalization;
 using Jellyfin.Plugin.YouTube.Channels;
 using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
+using Jellyfin.Plugin.YouTube.Library;
 using Jellyfin.Plugin.YouTube.Youtube;
 using Jellyfin.Plugin.YouTube.YtDlp;
 using Microsoft.Extensions.Logging;
@@ -19,9 +20,15 @@ public sealed record PlayPreferences(
 
 /// <summary>
 /// How a video will be played: a download (<c>Local</c>), or from YouTube as one file (<c>File</c>) or, with neither,
-/// as HLS. <c>Resolved</c> is null only for a download of a video YouTube no longer answers for.
+/// as HLS. <c>Resolved</c> is null only for a download: one played without asking YouTube, or of a video it no longer
+/// answers for.
 /// </summary>
-public sealed record PlayChoice(Resolved? Resolved, VirtualMp4? File, LocalVideo? Local);
+public sealed record PlayChoice(Resolved? Resolved, VirtualMp4? File, LocalVideo? Local)
+{
+    /// <summary>The subtitle tracks to offer: YouTube's answer, or what the video's check noted.</summary>
+    public IReadOnlyList<OfferedSubtitle> Subtitles { get; init; }
+        = Resolved?.Subtitles.Select(s => new OfferedSubtitle(s.Key, s.Language, s.Label)).ToList() ?? [];
+}
 
 public enum PlayState
 {
@@ -68,19 +75,21 @@ public sealed class Preparation
 /// <summary>
 /// Decides, each time a video is about to be played, whether it can be streamed or has to be downloaded first:
 /// <list type="bullet">
-/// <item>a download that is good enough is used;</item>
+/// <item>a download on the server is used, whatever its quality (the largest of several), without asking YouTube where
+/// the video's check lists its subtitles;</item>
 /// <item>live streams are streamed;</item>
 /// <item>a recording is streamed when YouTube has it as a file, in a format that needs no transcoding, at the wanted
 /// quality (or the best it has), and that file answers;</item>
 /// <item>otherwise, or when downloading is preferred, it is downloaded. If that fails, whatever can be streamed is.</item>
 /// </list>
-/// Where the download settings let no download be as good as wanted, a copy or a stream need not be better than what
-/// they do let; where they let none at all, it is streamed.
+/// Where the download settings let no download be as good as wanted, a stream need not be better than what they do
+/// let; where they let none at all, it is streamed.
 /// </summary>
 public sealed class PlayPreparer(
     IStreams streams, Downloader downloader, DownloadStore downloads, Func<Guid, PlayPreferences> preferences, ILogger<PlayPreparer> logger,
     Action<string, Resolved, bool>? learned = null,   // what a play found out: the video, YouTube's answer, whether it streamed as one file
-    Action<ItemId, Video>? downloaded = null)   // a video that was downloaded because a user wanted to play it
+    Action<ItemId, Video>? downloaded = null,   // a video that was downloaded because a user wanted to play it
+    Func<string, VideoCheck?>? known = null)   // what is noted of a video already
 {
     // the player asks how it went, then Jellyfin asks for the source: both get the one answer
     private static readonly TimeSpan Remembered = TimeSpan.FromSeconds(15);
@@ -97,6 +106,7 @@ public sealed class PlayPreparer(
             var now = DateTimeOffset.UtcNow;
             foreach (var (key, old) in _preparing.Where(p => p.Value.EndedAt is { } ended && now - ended >= Remembered).ToList()) _preparing.Remove(key);
             if (_preparing.TryGetValue((user, video.Id), out var kept)
+                && !Outdated(kept, video.Id)
                 && !(again && (kept.Stop.IsCancellationRequested || kept.Result is { IsCompleted: true, IsCompletedSuccessfully: false })))
             {
                 DebugLog.Write("play", $"{video.Id}: {DebugLog.User(user)} asks again: the preparation {(kept.EndedAt is null ? "under way" : "just ended")} answers");
@@ -109,6 +119,15 @@ public sealed class PlayPreparer(
             preparation.Result = RunAsync(user, video, preparation);
             return preparation;
         }
+    }
+
+    // decided before a download came or went: not what would be decided now
+    private bool Outdated(Preparation preparation, string videoId)
+    {
+        if (!preparation.Result.IsCompletedSuccessfully) return false;
+        var here = downloads.Find(videoId, 0);
+        var used = preparation.Result.Result.Local;
+        return (here?.Quality, here?.Size) != (used?.Quality, used?.Size);
     }
 
     public Preparation? Find(Guid user, string videoId)
@@ -155,18 +174,24 @@ public sealed class PlayPreparer(
         var wanted = preferences(user);
         DebugLog.Write("play", $"{video.Id}: {DebugLog.User(user)}'s settings: at least {wanted.MinQuality}p, largest {wanted.MaxHeight}p, "
             + $"no transcoding for [{string.Join(", ", wanted.Codecs)}], downloads allowed={wanted.AllowDownloads}, preferred={wanted.PreferDownload}, without repackaging={wanted.DirectPlay}");
-        Resolved resolved;
-        try
+        // what is on the server comes before anything from YouTube
+        if (downloads.Find(video.Id, 0) is { } copy)
         {
-            resolved = await streams.ResolveAsync(video.Id, cancellationToken).ConfigureAwait(false);
-        }
-        catch (StreamError) when (downloads.Find(video.Id, 0) is not null)
-        {
-            // gone from YouTube, or YouTube cannot be asked: the copy here still plays
-            DebugLog.Write("play", $"{video.Id}: YouTube gives no answer, a download is here: using it");
-            return new PlayChoice(null, null, downloads.Find(video.Id, 0));
+            DebugLog.Write("play", $"{video.Id}: a download of {copy.Quality}p is here: using it");
+            if (known?.Invoke(video.Id) is { Subtitles: { } subtitles }) return new PlayChoice(null, null, copy) { Subtitles = subtitles };
+            try
+            {
+                // asked for the list of subtitles only
+                return new PlayChoice(await streams.ResolveAsync(video.Id, cancellationToken).ConfigureAwait(false), null, copy);
+            }
+            catch (StreamError)
+            {
+                // gone from YouTube, or YouTube cannot be asked: the copy plays without them
+                return new PlayChoice(null, null, copy);
+            }
         }
 
+        var resolved = await streams.ResolveAsync(video.Id, cancellationToken).ConfigureAwait(false);
         if (resolved.IsLive)
         {
             DebugLog.Write("play", $"{video.Id}: live, so streamed");
@@ -176,13 +201,6 @@ public sealed class PlayPreparer(
         // no better than YouTube has it
         var quality = resolved.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
         DebugLog.Write("play", $"{video.Id}: looking for {quality}p (wanted {wanted.MinQuality}p, YouTube has up to {resolved.BestQuality?.ToString(CultureInfo.InvariantCulture) ?? "?"}p)");
-        if (downloads.Find(video.Id, quality) is { } local)
-        {
-            DebugLog.Write("play", $"{video.Id}: a download of {local.Quality}p is already here");
-            return new PlayChoice(resolved, null, local);
-        }
-
-        DebugLog.Write("play", $"{video.Id}: no download of at least {quality}p here");
         if (!wanted.AllowDownloads)
         {
             DebugLog.Write("play", $"{video.Id}: downloading is not allowed, so streamed however it can be");
@@ -219,12 +237,6 @@ public sealed class PlayPreparer(
                 logger.LogInformation("video {Video} cannot be streamed without transcoding: downloading", video.Id);
                 DebugLog.Write("play", $"{video.Id}: cannot be streamed without transcoding: downloading");
             }
-        }
-
-        if (downloads.Find(video.Id, enough) is { } smaller)
-        {
-            DebugLog.Write("play", $"{video.Id}: the {smaller.Quality}p download here is as good as the settings let a new one be");
-            return new PlayChoice(resolved, null, smaller);
         }
 
         if (take is null && resolved.Downloadable.Count > 0)

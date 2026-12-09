@@ -18,6 +18,16 @@ public static class Codecs
         return chosen.Count > 0 ? chosen : [H264];
     }
 
+    /// <summary>
+    /// These, in the order of <paramref name="preferred"/> (like "av1,vp9,h264"); those it does not name follow in the
+    /// usual order.
+    /// </summary>
+    public static IReadOnlyList<string> InOrder(IReadOnlyList<string> codecs, string? preferred)
+    {
+        var order = (preferred ?? string.Empty).ToLowerInvariant().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        return codecs.OrderBy(c => order.IndexOf(c) is >= 0 and var at ? at : order.Count).ToList();
+    }
+
     /// <summary>Which of the three a codec name like "avc1.640028" or "av01.0.08M.08" is; null: another.</summary>
     public static string? Family(string? codec)
     {

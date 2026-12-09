@@ -54,6 +54,8 @@ public sealed class MediaInfoFilter(
             source.Container = "mp4";
             source.Size = local.Size;
             streams.Add(new MediaStream { Type = MediaStreamType.Video, Index = 0, Codec = Codecs.Family(local.Codec) ?? local.Codec, Title = $"{local.Quality}p on this server" });
+            // every download has sound, AAC where YouTube has it
+            streams.Add(Sound(check?.Sound));
         }
         else if (expected.Picture is { } picture)
         {
@@ -76,13 +78,7 @@ public sealed class MediaInfoFilter(
                 BitRate = picture.Kbps * 1000,
                 Title = Offer(check),
             });
-            if (sound is not null)
-            {
-                streams.Add(new MediaStream
-                {
-                    Type = MediaStreamType.Audio, Index = 1, Codec = "aac", Channels = sound.Channels, SampleRate = sound.SampleRate, BitRate = sound.Kbps * 1000,
-                });
-            }
+            if (sound is not null) streams.Add(Sound(sound));
         }
 
         // so that the item's page offers them; the player is given the same ones, with addresses, when it plays
@@ -101,6 +97,11 @@ public sealed class MediaInfoFilter(
         // item's is; a source that lists subtitles is given out as an ordinary one (the player is told what plays anyway)
         if (streams.Any(s => s.Type == MediaStreamType.Subtitle)) source.Type = MediaSourceType.Default;
     }
+
+    private static MediaStream Sound(OfferedSound? sound) => new()
+    {
+        Type = MediaStreamType.Audio, Index = 1, Codec = "aac", Channels = sound?.Channels, SampleRate = sound?.SampleRate, BitRate = sound?.Kbps * 1000,
+    };
 
     /// <summary>"YouTube has H264 up to 1080p, AV1 up to 2160p; 2160p at best"</summary>
     private static string? Offer(VideoCheck? check)

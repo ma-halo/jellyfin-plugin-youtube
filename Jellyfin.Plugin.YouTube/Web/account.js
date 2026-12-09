@@ -612,6 +612,7 @@
     async function look(entry) {
         entry.asking = true;
         const before = entry.state?.state;
+        const had = copies(entry.state);
         try {
             entry.state = await call('GET', entry.path);
             // another quality failed beside the copy that is there: the button alone would not tell
@@ -623,6 +624,20 @@
         const state = entry.state?.state;
         entry.due = state === 'other' ? Infinity : Date.now() + (state === 'running' ? 1000 : 10000);
         paint(entry);
+        // a copy has come or gone, so the versions and tracks the page lists are no longer right
+        if (had !== undefined && download === entry && copies(entry.state) !== had) reloadPage();
+    }
+
+    const copies = state => state?.files && JSON.stringify(state.files);
+
+    // Jellyfin Web loads an item again only when its page is shown anew: the page is told it was left and has come back
+    function reloadPage() {
+        const page = shownPage();
+        if (!page) return;
+        // the track lists are drawn only when the version picked changes, and its id stays the same: none is picked now
+        page.querySelector('.selectSource')?.replaceChildren();
+        page.dispatchEvent(new CustomEvent('viewbeforehide', { detail: {} }));
+        page.dispatchEvent(new CustomEvent('viewshow', { detail: { isRestored: false } }));
     }
 
     function press(entry) {

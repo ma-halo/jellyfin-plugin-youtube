@@ -90,15 +90,59 @@ public sealed class DownloadChoiceTests : IDisposable
     }
 
     [Fact]
-    public void The_download_settings_leave_formats_qualities_frame_rates_and_sizes_out()
+    public void The_download_settings_leave_formats_qualities_and_sizes_out()
     {
         var any = DownloadRules.Any;
         Assert.Equal("720 h264 30", Picked(1080, any with { MaxQuality = 720 }));
-        Assert.Equal("720 h264 30", Picked(1080, any with { MaxFps = 30 }));
         Assert.Equal("720 vp9 30", Picked(720, any with { Codecs = [Codecs.Vp9, Codecs.Av1] }));
         Assert.Equal("480 h264 30", Picked(1080, any with { MaxBytes = 100_000_000 }));
         Assert.Null(Picked(720, any with { MaxBytes = 1_000_000 }));
-        Assert.Null(Picked(720, any with { Codecs = [Codecs.Av1], MaxFps = 30, MaxQuality = 360 }));
+        Assert.Null(Picked(720, any with { Codecs = [Codecs.Av1], MaxQuality = 360 }));
+    }
+
+    [Fact]
+    public void Resolutions_below_the_smallest_set_are_neither_listed_nor_picked()
+    {
+        var rules = DownloadRules.Any with { MinQuality = 720 };
+        Assert.Equal([2160, 1080, 1080, 720, 720, 720], rules.Listed(Offered).Select(o => o.Quality));
+        Assert.Equal("720 h264 30", Picked(360, rules));
+        Assert.Null(Picked(360, rules with { Codecs = [Codecs.Av1], MaxQuality = 1080, MaxBytes = 100_000_000 }));
+        // a smallest above the largest let does not leave everything out
+        Assert.Equal("480 h264 30", Picked(1080, rules with { MaxQuality = 480 }));
+        Assert.Equal(Offered.Length, DownloadRules.Any.Listed(Offered).Count());
+    }
+
+    [Fact]
+    public void The_preferred_format_comes_before_the_preferred_frame_rate()
+    {
+        var av1First = DownloadRules.Any with { Codecs = Codecs.InOrder(DownloadRules.Any.Codecs, "av1, h264") };
+        Assert.Equal([Codecs.Av1, Codecs.H264, Codecs.Vp9], av1First.Codecs);
+        DownloadOption[] offered =
+        [
+            new(720, Codecs.H264, 30, false, null),
+            new(720, Codecs.H264, 60, false, null),
+            new(720, Codecs.Av1, 60, false, null),
+        ];
+        string[] both = [Codecs.H264, Codecs.Av1];
+        Assert.Equal(offered[2], av1First.Pick(offered, 720, both));   // AV1 has no 30
+        Assert.Equal(offered[0], av1First.Pick(offered, 720, [Codecs.H264]));   // AV1 would be transcoded
+        Assert.Equal(offered[0], DownloadRules.Any.Pick(offered, 720, both));
+        Assert.Equal(offered[1], (DownloadRules.Any with { PreferredFps = 60 }).Pick(offered, 720, both));
+        Assert.Equal([offered[2], offered[0], offered[1]], av1First.Listed(offered));
+    }
+
+    [Theory]
+    [InlineData(30, 60, 60)]   // nothing slower at that quality
+    [InlineData(30, 50, 50)]
+    [InlineData(60, 30, 30)]
+    [InlineData(30, 24, 24)]
+    [InlineData(60, 24, 24)]
+    [InlineData(60, 25, 25)]
+    public void A_quality_that_has_no_file_at_the_preferred_rate_is_taken_at_the_rate_it_has(int preferred, int there, int taken)
+    {
+        // other qualities at the preferred rate do not draw the pick to them
+        DownloadOption[] offered = [new(1080, Codecs.H264, preferred, false, null), new(720, Codecs.H264, there, false, null), new(480, Codecs.H264, preferred, false, null)];
+        Assert.Equal(taken, (DownloadRules.Any with { PreferredFps = preferred }).Pick(offered, 720, [Codecs.H264])!.Fps);
     }
 
     [Fact]

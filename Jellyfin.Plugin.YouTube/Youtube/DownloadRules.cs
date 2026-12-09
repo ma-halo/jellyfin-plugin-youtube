@@ -20,15 +20,22 @@ public sealed record DownloadOption(int Quality, string Codec, int? Fps, bool Hd
 
 /// <summary>
 /// What the administrator lets a download be, and which of what is let is taken when nobody picks.
-/// <c>MaxFps</c> up to <see cref="DownloadOption.StandardFps"/> leaves the higher frame rates out.
+/// <c>Codecs</c> are the formats let, the preferred one first. <c>PreferredFps</c> says which kind of frame rate is
+/// taken where there are both: up to <see cref="DownloadOption.StandardFps"/>, or above it.
 /// </summary>
-public sealed record DownloadRules(int MaxQuality, int MaxFps, long? MaxBytes, IReadOnlyList<string> Codecs)
+public sealed record DownloadRules(int MaxQuality, int PreferredFps, long? MaxBytes, IReadOnlyList<string> Codecs)
 {
-    public static readonly DownloadRules Any = new(8640, 60, null, [Youtube.Codecs.H264, Youtube.Codecs.Vp9, Youtube.Codecs.Av1]);
+    public static readonly DownloadRules Any = new(8640, DownloadOption.StandardFps, null, [Youtube.Codecs.H264, Youtube.Codecs.Vp9, Youtube.Codecs.Av1]);
+
+    /// <summary>
+    /// Smaller pictures are left out; 0 leaves none out. Set for the download button on a video's page only. It never
+    /// leaves out the largest quality let.
+    /// </summary>
+    public int MinQuality { get; init; }
 
     /// <summary>An unknown size passes here: the download is stopped when it turns out too large.</summary>
     public bool Allows(DownloadOption option)
-        => Codecs.Contains(option.Codec) && option.Quality <= MaxQuality && (MaxFps > DownloadOption.StandardFps || !option.HighFps)
+        => Codecs.Contains(option.Codec) && option.Quality <= MaxQuality && option.Quality >= Math.Min(MinQuality, MaxQuality)
             && !TooLarge(option.Size);
 
     public bool TooLarge(long? bytes) => bytes > MaxBytes;
@@ -36,8 +43,9 @@ public sealed record DownloadRules(int MaxQuality, int MaxFps, long? MaxBytes, I
     /// <summary>
     /// The one for a viewer who wants <paramref name="wanted"/>; null when nothing offered is let. First the quality:
     /// that one, else the next larger, else the largest below. A format the players show as it is
-    /// (<paramref name="playable"/>) comes before one that would be transcoded, then up to 30 frames before more, plain
-    /// before HDR, and H.264 before VP9 before AV1.
+    /// (<paramref name="playable"/>) comes before one that would be transcoded, then plain before HDR, then the formats
+    /// in the order of <see cref="Codecs"/>, and last the preferred frame rate: a format that has only the other rate at
+    /// that quality is taken at it.
     /// </summary>
     public DownloadOption? Pick(IEnumerable<DownloadOption> offered, int wanted, IReadOnlyList<string> playable)
     {
@@ -47,9 +55,17 @@ public sealed record DownloadRules(int MaxQuality, int MaxFps, long? MaxBytes, I
             .ThenBy(o => o.Quality >= quality && !playable.Contains(o.Codec))
             .ThenBy(o => Math.Abs(o.Quality - quality))
             .ThenBy(o => !playable.Contains(o.Codec))
-            .ThenBy(o => o.HighFps)
             .ThenBy(o => o.Hdr)
-            .ThenBy(o => o.Codec == Youtube.Codecs.H264 ? 0 : o.Codec == Youtube.Codecs.Vp9 ? 1 : 2)
+            .ThenBy(Rank)
+            .ThenBy(OtherRate)
             .FirstOrDefault();
     }
+
+    /// <summary>What is let, for a list to pick from: the largest first, and of one quality the preferred first.</summary>
+    public IEnumerable<DownloadOption> Listed(IEnumerable<DownloadOption> offered)
+        => offered.Where(Allows).OrderByDescending(o => o.Quality).ThenBy(Rank).ThenBy(OtherRate);
+
+    private int Rank(DownloadOption option) => Codecs.TakeWhile(c => c != option.Codec).Count();
+
+    private bool OtherRate(DownloadOption option) => option.HighFps != PreferredFps > DownloadOption.StandardFps;
 }

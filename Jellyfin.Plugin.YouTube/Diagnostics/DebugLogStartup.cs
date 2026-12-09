@@ -39,7 +39,7 @@ public sealed class DebugLogStartup(IApplicationPaths paths, IUserManager users,
         yield return $"playback: minimum {c.PreferredMinHeight}p, largest {c.MaxHeight}p, no transcoding for h264={c.CodecH264} vp9={c.CodecVp9} av1={c.CodecAv1}, "
             + $"without repackaging={c.DirectPlay}, subtitles '{c.SubtitleLanguages}'";
         yield return $"downloads: allowed={c.AllowDownloads}, preferred={c.PreferDownload}, kept {c.DownloadKeepDays} day(s), largest {c.DownloadMaxHeight}p "
-            + $"{c.DownloadMaxFps}fps {c.DownloadMaxMegabytes} MB, h264={c.DownloadH264} vp9={c.DownloadVp9} av1={c.DownloadAv1}";
+            + $"{c.DownloadPreferredFps}fps preferred, nothing under {c.DownloadMinHeight}p on a video's page, {c.DownloadMaxMegabytes} MB, h264={c.DownloadH264} vp9={c.DownloadVp9} av1={c.DownloadAv1} in the order {c.DownloadCodecOrder}";
         yield return $"checking videos in advance: on={c.CheckVideos}, {c.CheckIntervalSeconds}s apart";
         yield return $"search: on={c.EnableSearch}, {c.SearchResults} results, box in Jellyfin Web={c.WebSearchBox}; creators: {c.VideosPerCreator} videos each, at most {c.MaxCreatorsPerUser} per user, "
             + $"checked every {c.LiveCheckMinutes} (live) and {c.VideoCheckMinutes} (videos) minutes, Live now={c.ShowLiveNow}";

@@ -3,11 +3,13 @@ using Jellyfin.Plugin.YouTube.Diagnostics;
 using Jellyfin.Plugin.YouTube.Downloads;
 using Jellyfin.Plugin.YouTube.Library;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Jellyfin.Plugin.YouTube.Channels;
 
@@ -23,8 +25,12 @@ namespace Jellyfin.Plugin.YouTube.Channels;
 /// Firefox does not use the file's index: seeking an hour in reads everything before it. It is not offered the file as
 /// it is, so Jellyfin repackages it (without re-encoding).
 /// </para>
+/// <para>
+/// Jellyfin keeps what a channel said an item plays for five minutes, under the item's external id. A video downloaded
+/// (or deleted) meanwhile would go on being played the old way: an answer that no longer fits is dropped first.
+/// </para>
 /// </summary>
-public sealed class PlaybackFilter(ILibraryManager library, DownloadStore downloads, PlaySessions sessions) : IAsyncActionFilter
+public sealed class PlaybackFilter(ILibraryManager library, DownloadStore downloads, PlaySessions sessions, IMemoryCache kept) : IAsyncActionFilter
 {
     private const string Ours = "/YouTube/stream/";
 
@@ -32,10 +38,20 @@ public sealed class PlaybackFilter(ILibraryManager library, DownloadStore downlo
     {
         if (context.ActionDescriptor is not ControllerActionDescriptor { ControllerName: "MediaInfo" }
             || !context.ActionArguments.TryGetValue("itemId", out var value) || value is not Guid id
-            || library.GetItemById(id) is not { } item || ItemId.Parse(item.ExternalId) is null)
+            || library.GetItemById(id) is not { } item || ItemId.Parse(item.ExternalId) is not { } ours)
         {
             await next().ConfigureAwait(false);
             return;
+        }
+
+        if (ours.IsVideo && kept.TryGetValue(item.ExternalId, out IEnumerable<MediaSourceInfo>? before) && before is not null)
+        {
+            var copy = downloads.Find(ours.Key, 0);
+            if (Outdated(before, copy is null ? null : downloads.FileOf(copy), copy?.Size, downloads.Folder))
+            {
+                DebugLog.Write("play", $"{ours.Key}: what Jellyfin kept for this item no longer fits what is downloaded: asked again");
+                kept.Remove(item.ExternalId);
+            }
         }
 
         var repackaged = NeedsRepackaging(context.HttpContext.Request.Headers.UserAgent.ToString());
@@ -49,6 +65,15 @@ public sealed class PlaybackFilter(ILibraryManager library, DownloadStore downlo
             ForPlayers(answer, id, context.HttpContext.User.FindFirst("Jellyfin-Token")?.Value, downloads.Folder);
         }
     }
+
+    /// <summary>
+    /// Whether sources given earlier are not what would be given now: there is a download (<paramref name="copy"/>, its
+    /// file) they do not play, or they play one that is no longer there.
+    /// </summary>
+    public static bool Outdated(IEnumerable<MediaSourceInfo> sources, string? copy, long? size, string downloads)
+        => copy is null
+            ? sources.Any(s => s.Path?.StartsWith(downloads + Path.DirectorySeparatorChar, StringComparison.Ordinal) == true)
+            : !sources.Any(s => s.Path == copy && s.Size == size);
 
     public static bool NeedsRepackaging(string userAgent) => userAgent.Contains("Firefox/", StringComparison.Ordinal);
 
