@@ -254,6 +254,33 @@ public sealed class DownloadServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_user_who_started_a_download_may_leave_it_and_a_download_others_want_goes_on()
+    {
+        _store.ClearTemporary();
+        var release = new TaskCompletionSource();
+        _ytdlp.Download = async (request, _, cancellationToken) =>
+        {
+            await release.Task.WaitAsync(cancellationToken);
+            var file = Path.Combine(request.Folder, "v.mp4");
+            File.WriteAllText(file, "video");
+            return new Downloaded(file, 1280, 720, "avc1");
+        };
+        using var downloader = Downloader();
+        var alone = downloader.Keep(Id, "A video", Wish(720), User);
+        downloader.Leave(alone, User);
+        await Assert.ThrowsAsync<ToolError>(() => alone.Result.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        // started by an administrator (nobody in particular): another user cannot stop it, only an administrator can
+        var theirs = downloader.Keep("bbbbbbbbbbb", "Another", Wish(720));
+        downloader.Leave(theirs, User);
+        Assert.False(theirs.Result.IsCompleted);
+        Assert.Single(downloader.Running);
+        await downloader.StopAsync("bbbbbbbbbbb", default);
+        await Assert.ThrowsAsync<ToolError>(() => theirs.Result.WaitAsync(TimeSpan.FromSeconds(10)));
+        release.SetResult();
+    }
+
+    [Fact]
     public async Task A_download_that_arrives_or_goes_is_noticed_at_the_next_play()
     {
         var preparer = Preparer();

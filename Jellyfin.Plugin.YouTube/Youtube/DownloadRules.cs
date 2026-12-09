@@ -33,6 +33,9 @@ public sealed record DownloadRules(int MaxQuality, int PreferredFps, long? MaxBy
     /// </summary>
     public int MinQuality { get; init; }
 
+    /// <summary>The quality asked for where nobody picked one: automatic downloads, and the download button's automatic choice.</summary>
+    public int PreferredQuality { get; init; } = 720;
+
     /// <summary>An unknown size passes here: the download is stopped when it turns out too large.</summary>
     public bool Allows(DownloadOption option)
         => Codecs.Contains(option.Codec) && option.Quality <= MaxQuality && option.Quality >= Math.Min(MinQuality, MaxQuality)

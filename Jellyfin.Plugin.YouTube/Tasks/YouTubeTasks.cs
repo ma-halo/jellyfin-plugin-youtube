@@ -58,14 +58,14 @@ public sealed class CheckVideosTask(VideoChecker checker) : IScheduledTask
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Schedules.Default(Key);
 }
 
-/// <summary>Downloads the newest videos of the channels for everyone.</summary>
+/// <summary>Downloads the newest videos of the channels for everyone, and of those users follow where that is set.</summary>
 public sealed class AutoDownloadsTask(AutoDownloads automatic) : IScheduledTask
 {
-    public string Name => "Download Channels for Everyone";
+    public string Name => "Download New Videos";
 
     public string Key => Schedules.AutoDownloads;
 
-    public string Description => "Downloads the newest videos of the channels for everyone, as many as the YouTube plugin's settings say. The plugin starts it when something is missing.";
+    public string Description => "Downloads the newest videos of the channels for everyone, and of the channels users follow when the YouTube plugin's settings say so, as many as they say. The plugin starts it when something is missing.";
 
     public string Category => "YouTube";
 

@@ -297,6 +297,13 @@
                             </div>
                         </div>
                         <div class="yt-card">
+                            <h3><span class="material-icons" aria-hidden="true">skip_next</span>Play next</h3>
+                            <div class="yt-body">
+                                <label class="yt-row"><span class="yt-label"><b>Allow play next</b><span>After a video from a channel's or search folder, the next older one plays; in a playlist, the next in the playlist. Apps are told these videos are episodes, and each user's own “Play next episode automatically” decides whether it starts by itself.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytAllowPlayNext" data-setting="AllowPlayNext"><i></i></span></label>
+                            </div>
+                        </div>
+                        <div class="yt-card">
                             <h3><span class="material-icons" aria-hidden="true">movie_filter</span>Plays without transcoding</h3>
                             <div class="yt-body">
                                 <label class="yt-row"><span class="yt-label"><b>H.264</b><span>Plays on practically everything. YouTube has it up to 1080p.</span></span>
@@ -352,14 +359,21 @@
                         <div class="yt-card is-wide">
                             <h3><span class="material-icons" aria-hidden="true">rule</span>What may be downloaded</h3>
                             <div class="yt-body">
-                                <p>For every download: those a play makes and those an administrator picks. Without a pick, the
-                                    <b>preferred quality</b> of the Playback tab is taken, in the first format below that YouTube
-                                    has it in, at the preferred frame rate where that format has it.</p>
-                                <label class="yt-row"><span class="yt-label"><b>Largest resolution</b><span>A preferred quality above this is lowered to it for downloads.</span></span>
+                                <p>For every download: those a play makes and those a user picks. Without a pick, the
+                                    <b>preferred resolution</b> below is taken (for a download that a play makes, the viewer's preferred
+                                    quality of the Playback tab), in the first format below that YouTube has it in, at the preferred
+                                    frame rate where that format has it.</p>
+                                <label class="yt-row"><span class="yt-label"><b>Max allowed resolution</b><span>The most a download may be: what a user who picks the quality is offered stops here, and nothing larger is downloaded by itself either.</span></span>
                                     <select id="ytDownloadMaxHeight" data-setting="DownloadMaxHeight" data-number>
                                         <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
                                         <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
                                     </select></label>
+                                <label class="yt-row"><span class="yt-label"><b>Preferred resolution</b><span>What downloads ask for where nobody picks a quality: the automatic downloads of channels, and the automatic quality of the download buttons.</span></span>
+                                    <select id="ytDownloadPreferredHeight" data-setting="DownloadPreferredHeight" data-number>
+                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
+                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
+                                    </select></label>
+                                <p class="yt-note ytAutoNote"></p>
                                 <label class="yt-row"><span class="yt-label"><b>Ignore resolutions below</b><span>The download button on a video's page offers nothing smaller. The Videos tab and plays are not affected.</span></span>
                                     <select id="ytDownloadMinHeight" data-setting="DownloadMinHeight" data-number>
                                         <option value="0">Ignore none</option><option value="240">240p</option><option value="360">360p</option><option value="480">480p</option>
@@ -438,18 +452,19 @@
                         <div class="yt-card is-wide">
                             <h3><span class="material-icons" aria-hidden="true">download_for_offline</span>Automatic downloads</h3>
                             <div class="yt-body">
-                                <p>The newest videos of the channels for everyone can be downloaded before anybody plays them. Needs
-                                    <b>Allow downloading</b>. These two are saved with <b>Save Settings</b>.</p>
-                                <label class="yt-row"><span class="yt-label"><b>Download most recent (default)</b><span>For each channel above that
-                                    has no number of its own. 0 downloads none. No more than <i>Videos listed per creator</i>.</span></span>
+                                <p>The newest videos of channels can be downloaded before anybody plays them, in the
+                                    <b>preferred resolution</b> and the formats of <i>Downloads → What may be downloaded</i>. Needs
+                                    <b>Allow downloading</b>. These are saved with <b>Save Settings</b>.</p>
+                                <label class="yt-row"><span class="yt-label"><b>Download most recent (default)</b><span>For each channel for everyone, above,
+                                    that has no number of its own. 0 downloads none. No more than <i>Videos listed per creator</i>.</span></span>
                                     <input type="number" id="ytAutoDownloadCount" data-setting="AutoDownloadCount" min="0" max="200"></label>
-                                <label class="yt-row"><span class="yt-label"><b>Largest quality</b><span>Of automatic downloads. The other
-                                    rules of <i>Downloads → What may be downloaded</i> hold too.</span></span>
-                                    <select id="ytAutoDownloadMaxHeight" data-setting="AutoDownloadMaxHeight" data-number>
-                                        <option value="360">360p</option><option value="480">480p</option><option value="720">720p</option>
-                                        <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="4320">4320p (8K)</option>
-                                    </select></label>
-                                <p class="yt-note ytAutoNote"></p>
+                                <label class="yt-row"><span class="yt-label"><b>Auto download new videos for user followed channels</b><span>The channels users follow
+                                    themselves, besides the channels for everyone: each is kept up to date with its newest videos.</span></span>
+                                    <span class="yt-switch"><input type="checkbox" id="ytAutoDownloadFollowed" data-setting="AutoDownloadFollowed"><i></i></span></label>
+                                <label class="yt-row"><span class="yt-label"><b>Most recent</b><span>How many of each followed channel's newest videos, no
+                                    more than <i>Videos listed per creator</i>. A video is downloaded once, however many users follow its channel, and is
+                                    removed like any other once nobody has watched it for the days set, unless it is among the newest.</span></span>
+                                    <input type="number" id="ytAutoDownloadFollowedCount" data-setting="AutoDownloadFollowedCount" min="0" max="200"></label>
                             </div>
                         </div>
                         <div class="yt-card">

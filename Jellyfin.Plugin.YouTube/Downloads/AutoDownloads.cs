@@ -9,21 +9,24 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.YouTube.Downloads;
 
 /// <summary>
-/// <c>Count</c>: how many of a channel's newest videos are downloaded where the channel names no number of its own.
-/// <c>MaxQuality</c>: the best such a download may be.
+/// <c>Count</c>: how many of a channel for everyone's newest videos are downloaded where the channel names no number of
+/// its own. <c>Followed</c>: whether the channels users follow themselves are downloaded too, <c>FollowedCount</c> of
+/// the newest videos of each. What they are downloaded as is in the server's download rules: the preferred quality (no
+/// larger than the largest allowed), the formats and the frame rate.
 /// </summary>
-public sealed record AutoDownloadSettings(bool Allowed, int Count, int MaxQuality, int VideosPerCreator);
+public sealed record AutoDownloadSettings(bool Allowed, int Count, int VideosPerCreator, bool Followed = false, int FollowedCount = 0);
 
 /// <summary>How a channel's automatic downloads stand: how many it is to have, how many are here, and what is in the way.</summary>
 public sealed record ChannelDownloads(int Wanted, int Here, string? Problem);
 
 /// <summary>
-/// Keeps the newest videos of the channels for everyone downloaded, one download at a time. A video with a copy of any
-/// quality is left as it is. What drops out of a channel's newest is from then on a download like any other.
+/// Keeps the newest videos of the channels for everyone, and where that is set of the channels users follow, downloaded,
+/// one download at a time. A video with a copy of any quality is left as it is. What drops out of a channel's newest is from then on a download like any other.
 /// </summary>
 public sealed class AutoDownloads(
     UserStore users, CreatorFeeds feeds, DownloadStore downloads, Downloader downloader, Func<AutoDownloadSettings> settings,
-    Func<PlayPreferences> server, Func<bool> ready, ILogger<AutoDownloads> logger, Func<DateTimeOffset>? clock = null)
+    Func<PlayPreferences> server, Func<bool> ready, ILogger<AutoDownloads> logger, Func<DateTimeOffset>? clock = null,
+    Func<IReadOnlySet<Guid>>? audience = null)   // the accounts whose followed channels count: those the plugin lets in
 {
     private static readonly TimeSpan[] Waits = [TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24)];
     private static readonly TimeSpan BotRest = TimeSpan.FromMinutes(30), Rest = TimeSpan.FromHours(1);
@@ -44,7 +47,21 @@ public sealed class AutoDownloads(
         return feeds.Peek(channel.ChannelId)?.Recordings.Take(count) ?? [];
     }
 
-    private List<Video> Wanted() => users.Global.All().SelectMany(Newest).DistinctBy(v => v.Id).ToList();
+    /// <summary>
+    /// The newest of the channels users follow themselves. A channel for everyone has its own number, so it is not
+    /// among them.
+    /// </summary>
+    private IEnumerable<Video> NewestFollowed()
+    {
+        var current = settings();
+        if (!current.Allowed || !current.Followed) return [];
+        var count = Math.Clamp(current.FollowedCount, 0, current.VideosPerCreator);
+        var everyone = users.Global.Enabled.Select(c => c.ChannelId).ToHashSet(StringComparer.Ordinal);
+        return users.ChannelIds(audience?.Invoke()).Where(id => !everyone.Contains(id))
+            .SelectMany(id => feeds.Peek(id)?.Recordings.Take(count) ?? []);
+    }
+
+    private List<Video> Wanted() => users.Global.All().SelectMany(Newest).Concat(NewestFollowed()).DistinctBy(v => v.Id).ToList();
 
     private HashSet<string> Here() => downloads.All().Select(d => d.VideoId).ToHashSet(StringComparer.Ordinal);
 
@@ -100,10 +117,9 @@ public sealed class AutoDownloads(
             var video = due[0];
             tried.Add(video.Id);
             var wanted = server();
-            var quality = Math.Min(settings().MaxQuality, wanted.Downloads.MaxQuality);
-            DebugLog.Write("download", $"{video.Id}: downloading '{video.Title}' by itself, up to {quality}p ({due.Count - 1} more to go)");
-            var job = downloader.Join(video.Id, video.Title,
-                new DownloadWish(quality, wanted.Downloads with { MaxQuality = quality }, wanted.Codecs), Downloader.Automatic);
+            var quality = wanted.Downloads.PreferredQuality;
+            DebugLog.Write("download", $"{video.Id}: downloading '{video.Title}' by itself, preferring {quality}p up to {wanted.Downloads.MaxQuality}p ({due.Count - 1} more to go)");
+            var job = downloader.Join(video.Id, video.Title, new DownloadWish(quality, wanted.Downloads, wanted.Codecs), Downloader.Automatic);
             try
             {
                 await job.Result.WaitAsync(cancellationToken).ConfigureAwait(false);

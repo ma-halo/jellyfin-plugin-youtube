@@ -10,8 +10,11 @@ public sealed record Creator(string ChannelId, string Title, string? Thumbnail);
 /// <summary>
 /// What an administrator set for one user. A null leaves the server's setting. <c>AccessGranted</c> counts only while the
 /// server lets selected users in (see <see cref="Access.UserAccess"/>); damaged preferences grant nothing.
+/// <c>ChooseQuality</c>: the download button on a video's page lists the qualities to pick from; without it the button
+/// downloads in the automatic quality.
 /// </summary>
-public sealed record UserPreferences(bool SearchBlocked = false, int? MinQuality = null, bool? PreferDownload = null, bool AccessGranted = false)
+public sealed record UserPreferences(
+    bool SearchBlocked = false, int? MinQuality = null, bool? PreferDownload = null, bool AccessGranted = false, bool ChooseQuality = false)
 {
     public static readonly UserPreferences Default = new();
 }

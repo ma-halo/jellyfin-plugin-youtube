@@ -113,6 +113,16 @@ public sealed class DownloadChoiceTests : IDisposable
     }
 
     [Fact]
+    public void The_preferred_resolution_is_asked_for_up_to_the_largest_allowed()
+    {
+        Assert.Equal(720, DownloadRules.Any.PreferredQuality);
+        var rules = DownloadRules.Any with { PreferredQuality = 1080, MaxQuality = 720 };
+        // the picker takes what it is asked for, no more than is allowed
+        Assert.Equal("720 h264 30", Picked(rules.PreferredQuality, rules));
+        Assert.Equal("1080 h264 60", Picked(rules.PreferredQuality, DownloadRules.Any with { PreferredQuality = 1080 }));
+    }
+
+    [Fact]
     public void The_preferred_format_comes_before_the_preferred_frame_rate()
     {
         var av1First = DownloadRules.Any with { Codecs = Codecs.InOrder(DownloadRules.Any.Codecs, "av1, h264") };

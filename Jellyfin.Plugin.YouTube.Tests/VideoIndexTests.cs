@@ -116,15 +116,22 @@ public sealed class VideoIndexTests : IDisposable
     }
 
     [Fact]
-    public async Task A_download_from_a_videos_page_is_of_the_quality_its_owner_wants()
+    public async Task A_download_without_a_pick_is_of_the_preferred_resolution_no_better_than_the_video_has()
     {
         var made = await MadeAsync();
         var video = made.Index.All(Existing).First(v => v.Video.Id == New).Video;
         made.Checks.Learn(New, CheckTests.Answer(best: 2160), null, Now);
         _ytdlp.Download = async (_, _, stop) => { await Task.Delay(Timeout.Infinite, stop); throw new InvalidOperationException(); };
-        var job = made.Index.Fetch(video, new PlayPreferences(1080, false, true, 1440, true, [Codecs.H264]));
+        // what the viewer wants to play is another matter than what is downloaded by itself
+        var job = made.Index.Fetch(video, new PlayPreferences(360, false, true, 1440, true, [Codecs.H264])
+        {
+            Downloads = DownloadRules.Any with { PreferredQuality = 1080 },
+        });
         Assert.Equal(1080, job.Quality);
         made.Downloader.Stop(New);
         await Assert.ThrowsAsync<ToolError>(() => job.Result);
+        Assert.Equal(480, made.Index.Wanted(New, new PlayPreferences(360, false, true, 1440, true, [Codecs.H264]) { Downloads = DownloadRules.Any with { PreferredQuality = 480 } }));
+        made.Checks.Learn(New, CheckTests.Answer(best: 360), null, Now);
+        Assert.Equal(360, made.Index.Wanted(New, new PlayPreferences(1080, false, true, 1440, true, [Codecs.H264])));
     }
 }

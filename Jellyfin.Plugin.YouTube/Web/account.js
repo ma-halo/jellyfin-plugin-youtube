@@ -1,6 +1,6 @@
 // "YouTube" in a user's settings: search for channels to follow, or follow creators by their address. In the player: a progress bar while a video is downloaded before it plays. On the pages: the
-// day a video came out, its Media Info collected when asked for, and an administrator's button that downloads it in the
-// quality picked, or stops the download.
+// day a video came out, its Media Info collected when asked for, and a button that downloads it to the server: in the
+// quality picked by those an administrator let pick, else in the automatic quality; and stops the download.
 // Everything goes through the plugin with the user's own Jellyfin login; text is only ever set as text.
 (() => {
     'use strict';
@@ -399,7 +399,7 @@
 
     const shownPage = () => document.querySelector('#itemDetailPage:not(.hide)');
 
-    // ── an administrator's download button ──────────────────────────────
+    // ── the download button ─────────────────────────────────────────────
     // Beside Play on a video's page: downloads it to the server, whether or not it could be streamed.
 
     // Whether the signed-in user may use the plugin; asked again every half minute, so that a change of the settings reaches an open page
@@ -416,18 +416,7 @@
         return access.yes;
     }
 
-    let admin = null;   // the signed-in user, and whether they are an administrator
     let download = null;   // the button of the page shown now
-
-    function administrator() {
-        const user = window.ApiClient?.getCurrentUserId();
-        if (!user) return null;
-        if (admin?.user !== user) {
-            const asked = admin = { user, yes: false };
-            ApiClient.getCurrentUser().then(me => { asked.yes = !!me?.Policy?.IsAdministrator; }).catch(() => null);
-        }
-        return admin.yes ? user : null;
-    }
 
     const size = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
     const percent = state => typeof state.fraction === 'number' && state.stage === 'downloading' ? `${Math.round(state.fraction * 100)}%` : '';
@@ -499,7 +488,7 @@
             const query = option ? `?quality=${option.quality}&codec=${encodeURIComponent(option.codec)}&highFps=${option.highFps}` : '';
             entry.state = await call('POST', entry.path + query);
             paint(entry);
-            notice('Downloading to the server. You can leave this page.');
+            notice(option ? 'Downloading to the server. You can leave this page.' : 'Downloading to the server in the automatic quality. You can leave this page.');
             entry.due = Date.now() + 1000;
         } catch (error) {
             notice(error.message);
@@ -570,7 +559,8 @@
                 entry.due = Date.now() + 1000;
                 paint(entry);
                 closeDialog();
-                notice('Download stopped.');
+                // somebody else may want it too: it goes on for them
+                notice(entry.state.state === 'running' ? 'The download goes on: somebody else wants it.' : 'Download stopped.');
             } catch (error) {
                 shown.line.textContent = error.message;
                 shown.stop.disabled = false;
@@ -590,7 +580,7 @@
         entry.icon.className = `material-icons detailButton-icon ${icon}`;
         entry.percent.textContent = entry.state.state === 'running' ? percent(entry.state) : '';
         const more = entry.state.state === 'running' ? '. Press to stop'
-            : entry.state.state === 'yes' && !entry.state.reason ? '. Press for other qualities' : '';
+            : entry.state.state === 'yes' && !entry.state.reason && entry.state.canChoose ? '. Press for other qualities' : '';
         entry.button.title = describe(entry.state) + more;
         entry.button.setAttribute('aria-label', entry.button.title);
         entry.button.style.opacity = entry.state.state === 'no' && !entry.state.canDownload ? '.45' : '';
@@ -645,11 +635,15 @@
         if (state.state === 'running') stopDialog(entry);
         // downloading is switched off: only why is left to say
         else if (state.reason) notice(describe(state));
-        else chooseDialog(entry);
+        // no quality to choose: a copy is there, or the automatic download starts without a question
+        else if (!state.canChoose) {
+            if (state.state === 'yes') notice(describe(state));
+            else start(entry);
+        } else chooseDialog(entry);
     }
 
     function addDownload() {
-        const user = allowed() && administrator();
+        const user = allowed() ? window.ApiClient?.getCurrentUserId() : null;
         const item = user && shownItem();
         if (download && (download.item !== item || download.user !== user)) {
             closeDialog();
@@ -658,7 +652,7 @@
         }
         const play = item && shownPage()?.querySelector('.mainDetailButtons .btnPlay');
         if (!play) return;
-        download = download || { item, user, path: `YouTube/admin/items/${item}/download`, due: 0 };
+        download = download || { item, user, path: `YouTube/me/items/${item}/download`, due: 0 };
         if (!download.asking && !download.sending && Date.now() >= download.due) look(download);
         if (!download.state || download.state.state === 'other') return;
         if (!download.button) {

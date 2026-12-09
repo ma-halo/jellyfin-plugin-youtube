@@ -500,4 +500,31 @@ public sealed class StorageTests : IDisposable
         Assert.True(settings.EnableSearch && !File.Exists(Before));
         Assert.Equal(SettingsFiles.Groups.Count, Directory.GetFiles(_folder.Settings, "*.json").Length);
     }
+
+    [Fact]
+    public void A_setting_by_its_earlier_name_is_taken_up_by_its_new_one()
+    {
+        // the largest quality of automatic downloads is now the preferred resolution of all that ask for none
+        var settings = new PluginConfiguration();
+        var before = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{ "AutoDownloadMaxHeight": 1080, "DownloadMaxHeight": 2160 }""")!;
+        Assert.True(SettingsFiles.TryTake(settings, "downloads", before));
+        Assert.Equal((1080, 2160), (settings.DownloadPreferredHeight, settings.DownloadMaxHeight));
+
+        // the new name wins where both are there
+        var both = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{ "AutoDownloadMaxHeight": 1080, "DownloadPreferredHeight": 480 }""")!;
+        Assert.True(SettingsFiles.TryTake(settings, "downloads", both));
+        Assert.Equal(480, settings.DownloadPreferredHeight);
+    }
+
+    [Fact]
+    public async Task Whether_a_user_may_choose_the_quality_of_a_download_is_kept_and_is_off_for_everybody_at_first()
+    {
+        var users = new UserStore(_folder);
+        Assert.False(users.Get(Alice).Preferences?.ChooseQuality == true);
+        await users.UpdateAsync(Alice, d => d with { Preferences = (d.Preferences ?? UserPreferences.Default) with { ChooseQuality = true } }, default);
+        Assert.True(new UserStore(_folder).Get(Alice).Preferences?.ChooseQuality);
+        Assert.False(new UserStore(_folder).Get(Bob).Preferences?.ChooseQuality == true);
+        // as before it was there: an old file has no such value
+        Assert.False(JsonSerializer.Deserialize<UserPreferences>("""{ "SearchBlocked": true }""")!.ChooseQuality);
+    }
 }

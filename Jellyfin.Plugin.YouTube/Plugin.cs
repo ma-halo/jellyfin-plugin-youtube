@@ -58,8 +58,14 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     public bool PreferDownload { get; set; }
 
-    /// <summary>The largest picture a download may have (its shorter side).</summary>
+    /// <summary>The largest picture a download may have (its shorter side): the most that can be picked, and be downloaded by itself.</summary>
     public int DownloadMaxHeight { get; set; } = 1080;
+
+    /// <summary>
+    /// The picture downloads that nobody picked the quality of ask for: automatic downloads, and the download button's
+    /// automatic quality. Earlier versions called it the largest quality of automatic downloads.
+    /// </summary>
+    public int DownloadPreferredHeight { get; set; } = 720;
 
     /// <summary>The download button on a video's page offers nothing smaller (its shorter side); 0 offers all.</summary>
     public int DownloadMinHeight { get; set; } = 480;
@@ -85,14 +91,20 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>How many of the newest videos of each channel for everyone are downloaded by themselves; 0 downloads none.</summary>
     public int AutoDownloadCount { get; set; }
 
-    /// <summary>The largest picture such a download may have (its shorter side).</summary>
-    public int AutoDownloadMaxHeight { get; set; } = 720;
+    /// <summary>Downloads the newest videos of the channels users follow themselves too.</summary>
+    public bool AutoDownloadFollowed { get; set; }
+
+    /// <summary>How many of the newest videos of each such channel are downloaded.</summary>
+    public int AutoDownloadFollowedCount { get; set; } = 3;
 
     /// <summary>Downloads nobody has watched for this many days are removed; 0 keeps them.</summary>
     public int DownloadKeepDays { get; set; } = 7;
 
     /// <summary>Offer recordings as one MP4 file that players take as it is. Off: HLS, which Jellyfin repackages.</summary>
     public bool DirectPlay { get; set; } = true;
+
+    /// <summary>After a video from a creator's or search folder, or a playlist, the next one plays.</summary>
+    public bool AllowPlayNext { get; set; }
 
     /// <summary>Languages to offer subtitles in (automatic or translated), besides the ones a video has: "en, de".</summary>
     public string SubtitleLanguages { get; set; } = "en";
@@ -342,6 +354,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             // asked for late: only needed once a download runs
             offered: (videoId, cancellationToken) => OfferedAsync(s, videoId, cancellationToken)));
         serviceCollection.AddSingleton<VideoCatalog>();
+        serviceCollection.AddSingleton<DownloadActions>();
         serviceCollection.AddSingleton(s =>
         {
             var tools = s.GetRequiredService<Tools>();
@@ -349,10 +362,15 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                 s.GetRequiredService<UserStore>(), s.GetRequiredService<CreatorFeeds>(), s.GetRequiredService<DownloadStore>(),
                 s.GetRequiredService<Downloader>(),
                 () => new AutoDownloadSettings(
-                    Settings.AllowDownloads, Settings.AutoDownloadCount, Math.Clamp(Settings.AutoDownloadMaxHeight, 144, 4320),
-                    Math.Clamp(Settings.VideosPerCreator, 1, 200)),
+                    Settings.AllowDownloads, Settings.AutoDownloadCount, Math.Clamp(Settings.VideosPerCreator, 1, 200),
+                    Settings.AutoDownloadFollowed, Math.Clamp(Settings.AutoDownloadFollowedCount, 0, 200)),
                 () => s.GetRequiredService<Func<Guid, PlayPreferences>>()(Guid.Empty),   // nobody's own settings: the server's
-                () => tools.YtDlpPath is not null, s.GetRequiredService<ILogger<AutoDownloads>>());
+                () => tools.YtDlpPath is not null, s.GetRequiredService<ILogger<AutoDownloads>>(),
+                audience: () =>
+                {
+                    var access = s.GetRequiredService<UserAccess>();
+                    return s.GetRequiredService<IUserManager>().GetUsers().Select(u => u.Id).Where(access.Allowed).ToHashSet();
+                });
         });
 
         serviceCollection.AddSingleton<PlaybackWatcher>();
@@ -386,7 +404,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
                     Downloads = new DownloadRules(
                         Math.Clamp(server.DownloadMaxHeight, 144, 4320), server.DownloadPreferredFps,
                         server.DownloadMaxMegabytes > 0 ? server.DownloadMaxMegabytes * 1_000_000L : null,
-                        Codecs.InOrder(Codecs.Chosen(server.DownloadH264, server.DownloadVp9, server.DownloadAv1), server.DownloadCodecOrder)),
+                        Codecs.InOrder(Codecs.Chosen(server.DownloadH264, server.DownloadVp9, server.DownloadAv1), server.DownloadCodecOrder))
+                    {
+                        PreferredQuality = Math.Clamp(server.DownloadPreferredHeight, 144, 4320),
+                    },
                 };
             };
         });
@@ -445,6 +466,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ChannelFollowing>();
         serviceCollection.AddSingleton<UserScoping>();
         serviceCollection.AddSingleton<PlaySessions>();
+        serviceCollection.AddSingleton<PlayNext>();
         serviceCollection.AddSingleton(s => new UserAccess(s.GetRequiredService<UserStore>(), () => Settings.UserAccess));
         serviceCollection.AddSingleton(s => new ChannelAccess(
             s.GetRequiredService<IUserManager>(), s.GetRequiredService<ILibraryManager>(), s.GetRequiredService<UserAccess>(),
@@ -453,6 +475,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.Configure<MvcOptions>(options =>
         {
             options.Filters.Add<ItemAccessFilter>();
+            options.Filters.Add<PlayNextFilter>();   // early: what it says of an answer's items is said last
             options.Filters.Add<PlaybackFilter>();
             options.Filters.Add<MediaInfoFilter>();
             options.Filters.Add<FolderFilter>();

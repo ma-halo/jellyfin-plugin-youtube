@@ -64,19 +64,24 @@ and favourites are each user's own. Changes take effect at once.
 
 #### Automatic downloads
 
-The newest videos of these channels can be downloaded before anybody plays them. It needs **Allow downloading**.
+The newest videos of channels can be downloaded before anybody plays them. It needs **Allow downloading**. They are
+downloaded in the **Preferred resolution** (no larger than the **Max allowed resolution**) and in the formats and frame
+rate of **Downloads → What may be downloaded**.
 
 | Setting | Usual value | |
 |---|---|---|
-| **Download most recent (default)** | 0 (none) | for every channel without a number of its own |
-| **Largest quality** | 720p | of automatic downloads; **What may be downloaded** holds too |
+| **Download most recent (default)** | 0 (none) | for every channel for everyone without a number of its own |
 | **Download most recent**, on each channel | empty (the default) | 0 downloads none of it |
+| **Auto download new videos for user followed channels** | off | also the channels users follow themselves |
+| **Most recent** | 3 | of each such channel |
 
-The first two are under **Automatic downloads** and need **Save Settings**; a channel's own number takes effect at once.
+The settings under **Automatic downloads** need **Save Settings**; a channel's own number takes effect at once.
 
+- A channel that is also one for everyone follows its own number, not **Most recent**. Only users the plugin lets in count.
+  A video is downloaded once however many users follow its channel.
 - "Most recent" counts recordings as the channel's folder lists them (uploads and finished streams), so no more than
   **Videos listed per creator**. Each channel shows how many are there, and why one is not.
-- Downloads run one at a time, as the scheduled task **Download Channels for Everyone**, which the plugin starts within
+- Downloads run one at a time, as the scheduled task **Download New Videos**, which the plugin starts within
   about a minute of something being missing. A video that fails is tried again after 1, then 6, then 24 hours; when
   YouTube asks whether this is a bot, all of them wait half an hour. Stopping the task holds them for an hour.
 - A video with a copy of any quality already on the server is not downloaded again, also after raising the quality.
@@ -115,9 +120,17 @@ user, download state and media info. For each:
   format. A download started here needs "Allow downloading", carries on without anybody waiting, and is removed like any
   other when nobody watches it for the set number of days. Why one failed is remembered until the server restarts.
 
-**Download from a video's page.** In Jellyfin Web, administrators have a download button beside Play on every recording.
+**Download from a video's page.** In Jellyfin Web, every user the plugin lets in has a download button beside Play on
+their recordings. What it does depends on the user's **Download button** setting (Users → Edit):
 
-- **Pressing it** lists what the video can be downloaded as under the download settings: quality, format (H.264, VP9 or
+- **Automatic quality** (the usual one for everybody): pressing it starts the download in the preferred resolution at
+  once, without a question.
+- **Choose quality**: pressing it lists what can be picked, as below.
+
+A user can stop a download they started, and a download somebody else started or wants goes on; an administrator stops
+it for everybody.
+
+- **Pressing it** (with **Choose quality**) lists what the video can be downloaded as under the download settings: quality, format (H.264, VP9 or
   AV1), frame rate and about how large the file will be, leaving out what is below **Ignore resolutions below** (480p at
   first). **Automatic**, at the top, names the one it would take. A
   format not ticked under "Plays without transcoding" is marked, and so is how many the settings leave out.
@@ -138,14 +151,15 @@ Settings → **Downloads → What may be downloaded**, for every download: those
 
 | Setting | Usual value | |
 |---|---|---|
-| Largest resolution | 1080p | a preferred quality above it is lowered to it |
+| Max allowed resolution | 1080p | the most a download may be: what a user who picks the quality is offered stops here, and nothing larger is downloaded by itself |
+| Preferred resolution | 720p | what a download asks for where nobody picks: the automatic downloads of channels, and the automatic quality of the download buttons. Above the max, the max applies |
 | Ignore resolutions below | 480p | for the download button on a video's page only: neither its list nor its **Automatic** takes anything smaller. "Ignore none" offers all. The Videos tab and plays are not affected |
 | Preferred frame rate | 30 | 30 or 60; 24 and 25 count as 30, 50 as 60. Where the format taken has no file at this rate in that resolution, its other rate is downloaded |
 | Largest file (MB) | 0 (no limit) | picture and sound together; where the file that would be taken is larger, another format of that quality that fits is taken (even one that needs transcoding), else a smaller quality. A download whose size only shows once it starts is given up |
 | H.264, VP9, AV1 | all ticked, in this order | the preferred one first: move them with the arrows. H.264 when none is ticked |
 
-**Without a pick** the viewer's preferred quality (Playback tab, 720p at first) is taken, else the next larger, else
-the largest below. Among files of that quality, in this order:
+**Without a pick** the preferred resolution is taken (for a download a play makes: the viewer's preferred quality on the
+Playback tab, 720p at first), else the next larger, else the largest below. Among files of that quality, in this order:
 
 1. a format that plays without transcoding;
 2. not HDR;
@@ -303,7 +317,7 @@ Two folders, each shown once it has something in it.
 | Folder | Holds | A video leaves it |
 |---|---|---|
 | **Recently watched** | the last 50 videos the user played for at least 30 seconds (half of a shorter one) | when 50 others have been watched since |
-| **Downloaded** | videos downloaded **for that user**: because they played one that had to be downloaded first, or pressed a download button (administrators) | when the download is removed (by default after 7 days unwatched) |
+| **Downloaded** | videos downloaded **for that user**: because they played one that had to be downloaded first, or pressed a download button | when the download is removed (by default after 7 days unwatched) |
 
 - They show the same items as the creator and search folders, so the watch position and favourites are the same
   everywhere. A video that its creator's list or the searches no longer hold stays here, and can still be played.
@@ -519,6 +533,23 @@ video has been checked (see below; videos checked by an earlier version are aske
 when it plays. For them to be offered there, Jellyfin Web needs the video's source to be an ordinary one, not the
 "placeholder" every channel item has: it is given out as one when subtitles are listed. It does not depend on the item's
 type (Video or Movie).
+
+## Play next
+
+Settings → **Playback → Allow play next** (off at first).
+
+| Played from | After it comes |
+|---|---|
+| a creator's folder, a search's folder | the next **older** release: down the list, newest first |
+| a playlist's folder | the next in the **playlist's own order** |
+
+- It follows the folder you opened last that has the video; played from elsewhere (Home, All videos, Downloaded), the
+  creator's folder that keeps it, else its search. Nothing follows a live stream, and live streams are not queued.
+- Whether the next one **starts by itself** is each user's Jellyfin setting "Play next episode automatically"
+  (Settings → Playback). The Next button is there either way.
+- Players go on to a next video only from an episode of a series, so that is what they are told one of these videos is,
+  when they ask about the video itself: its page then shows the channel's name above the title. What Jellyfin stores does
+  not change, so watch positions and favourites stay, and folder lists look as before. Tried in Jellyfin Web only.
 
 ## Checking in advance
 

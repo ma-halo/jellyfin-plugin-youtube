@@ -20,7 +20,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.YouTube.Admin;
 
 /// <summary>What an administrator may set for one user; a null leaves the server's setting.</summary>
-public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? PreferDownload);
+public sealed record UserSettings(bool SearchBlocked, int? MinQuality, bool? PreferDownload, bool ChooseQuality = false);
 
 /// <summary>Whether a channel for everyone is kept but hidden.</summary>
 public sealed record ChannelSettings(bool Disabled);
@@ -195,13 +195,14 @@ public sealed class AdminController(
     public Task<ActionResult> Set(Guid userId, [FromBody] UserSettings wanted, CancellationToken cancellationToken) => For(userId, user =>
     {
         if (wanted.MinQuality is { } quality && !Qualities.Contains(quality)) throw new Refusal(422, "that is not one of the qualities offered");
-        DebugLog.Write("admin", $"settings for {DebugLog.User(user)}: search blocked={wanted.SearchBlocked}, minimum quality={wanted.MinQuality?.ToString(CultureInfo.InvariantCulture) ?? "server's"}, prefers download={wanted.PreferDownload?.ToString() ?? "server's"}");
+        DebugLog.Write("admin", $"settings for {DebugLog.User(user)}: search blocked={wanted.SearchBlocked}, minimum quality={wanted.MinQuality?.ToString(CultureInfo.InvariantCulture) ?? "server's"}, prefers download={wanted.PreferDownload?.ToString() ?? "server's"}, chooses the quality of downloads={wanted.ChooseQuality}");
         // whether they are let in is set apart from these, and stays as it is
         return users.UpdateAsync(user, data => data with
         {
             Preferences = Tidy((data.Preferences ?? UserPreferences.Default) with
             {
                 SearchBlocked = wanted.SearchBlocked, MinQuality = wanted.MinQuality, PreferDownload = wanted.PreferDownload,
+                ChooseQuality = wanted.ChooseQuality,
             }),
         }, cancellationToken);
     });
@@ -257,6 +258,7 @@ public sealed class AdminController(
             SearchResults = search.Videos.Select(v => v.Id).Distinct().Count(),
             data.Preferences?.MinQuality,
             data.Preferences?.PreferDownload,
+            ChooseQuality = data.Preferences?.ChooseQuality == true,
             Following = !details ? null : data.Creators.OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
                 .Select(c => new { c.ChannelId, c.Title, c.Thumbnail, Status = library.Status(c.ChannelId) }).ToList(),
             Limit = library.Limit,

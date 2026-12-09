@@ -21,7 +21,8 @@ public sealed class AutoDownloadTests : IDisposable
     private readonly DownloadStore _downloads;
     private readonly Downloader _downloader;
     private readonly AutoDownloads _auto;
-    private AutoDownloadSettings _settings = new(true, 2, 720, 30);
+    private IReadOnlySet<Guid> _audience = new HashSet<Guid>();
+    private AutoDownloadSettings _settings = new(true, 2, 30);
     private DateTimeOffset _now = DateTimeOffset.UtcNow;
 
     public AutoDownloadTests()
@@ -35,7 +36,7 @@ public sealed class AutoDownloadTests : IDisposable
                 [new DownloadOption(1080, Codecs.H264, 30, false, 10), new DownloadOption(720, Codecs.H264, 30, false, 5)]));
         _auto = new AutoDownloads(_users, _feeds, _downloads, _downloader, () => _settings,
             () => new PlayPreferences(1080, false, true, 1080, true, [Codecs.H264]), () => true,
-            NullLogger<AutoDownloads>.Instance, () => _now);
+            NullLogger<AutoDownloads>.Instance, () => _now, () => _audience);
         _ytdlp.Download = Succeed;
         _ytdlp.Listing = url => new Listing(Channel, "Creator", null, url.EndsWith("/videos", StringComparison.Ordinal)
             ? [Video(Newest, 1), Video(Middle, 2), Video(Oldest, 3)]
@@ -91,6 +92,67 @@ public sealed class AutoDownloadTests : IDisposable
     {
         await Add(count);
         Assert.Equal(expected, _auto.Pending().Count);
+    }
+
+    private static readonly Guid Fan = Guid.NewGuid(), Shut = Guid.NewGuid();
+
+    private async Task Follow(Guid user)
+    {
+        await _users.UpdateAsync(user, d => d with { Creators = [new Creator(Channel, "Creator", null)] }, default);
+        await _feeds.GetAsync(Channel, 30, default);
+    }
+
+    [Fact]
+    public async Task The_channels_users_follow_are_downloaded_when_that_is_on_most_recent_first()
+    {
+        await Follow(Fan);
+        _audience = new HashSet<Guid> { Fan };
+        Assert.Empty(_auto.Pending());   // off
+
+        _settings = _settings with { Followed = true, FollowedCount = 2 };
+        Assert.Equal([Newest, Middle], _auto.Pending().Select(v => v.Id));
+
+        _settings = _settings with { FollowedCount = 1 };
+        await Run();
+        Assert.Equal([Newest], Here);
+        // as asked for: the preferred quality, the first of the formats let
+        Assert.All(_ytdlp.Downloads, d => Assert.Equal((720, "h264"), (d.Quality, d.Codec == "h264" ? "h264" : d.Codec)));
+
+        _settings = _settings with { FollowedCount = 0 };
+        Assert.Empty(_auto.Pending());
+    }
+
+    [Fact]
+    public async Task Only_what_users_the_plugin_lets_in_follow_counts_and_the_channels_own_number_goes_before()
+    {
+        _settings = _settings with { Followed = true, FollowedCount = 3 };
+        await Follow(Fan);
+        _audience = new HashSet<Guid> { Shut };   // the follower is not let in
+        Assert.Empty(_auto.Pending());
+
+        _audience = new HashSet<Guid> { Fan, Shut };
+        Assert.Equal(3, _auto.Pending().Count);
+
+        // a channel for everyone keeps its own number, whatever followers it has
+        await Add(count: 1);
+        Assert.Equal([Newest], _auto.Pending().Select(v => v.Id));
+
+        // not while downloading is off
+        _settings = _settings with { Allowed = false };
+        Assert.Empty(_auto.Pending());
+    }
+
+    [Fact]
+    public async Task The_cleanup_keeps_the_newest_of_followed_channels_too()
+    {
+        _settings = _settings with { Followed = true, FollowedCount = 1 };
+        await Follow(Fan);
+        _audience = new HashSet<Guid> { Fan };
+        await Run();
+        _now += TimeSpan.FromDays(30);
+        Assert.Equal(0, _auto.RemoveUnwatched(TimeSpan.FromDays(7)));
+        _settings = _settings with { Followed = false };
+        Assert.Equal(1, _auto.RemoveUnwatched(TimeSpan.FromDays(7)));
     }
 
     [Fact]

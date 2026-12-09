@@ -125,17 +125,20 @@ public sealed class VideoIndex(
     /// <summary>Downloads a listed recording as the server's settings say, whether or not anybody waits for it.</summary>
     public DownloadJob Fetch(Listed listed) => Fetch(listed.Video, server());
 
-    /// <summary>Downloads a recording as these settings ask for, whether or not anybody waits for it.</summary>
-    public DownloadJob Fetch(Video video, PlayPreferences wanted)
-        => downloader.Keep(video.Id, video.Title, new DownloadWish(Wanted(video.Id, wanted), wanted.Downloads, wanted.Codecs));
+    /// <summary>
+    /// Downloads a recording as these settings ask for, whether or not anybody waits for it. <paramref name="by"/> is
+    /// the user who asked, if one did.
+    /// </summary>
+    public DownloadJob Fetch(Video video, PlayPreferences wanted, Guid by = default)
+        => downloader.Keep(video.Id, video.Title, new DownloadWish(Wanted(video.Id, wanted), wanted.Downloads, wanted.Codecs), by);
 
-    /// <summary>The quality these settings ask of a video: no better than it has.</summary>
+    /// <summary>The quality downloads ask of a video where nobody picked: the preferred one, no better than it has.</summary>
     public int Wanted(string videoId, PlayPreferences wanted)
-        => checks.Get(videoId)?.BestQuality is { } best ? Math.Min(wanted.MinQuality, best) : wanted.MinQuality;
+        => checks.Get(videoId)?.BestQuality is { } best ? Math.Min(wanted.Downloads.PreferredQuality, best) : wanted.Downloads.PreferredQuality;
 
     /// <summary>Downloads exactly the file somebody picked.</summary>
-    public DownloadJob Fetch(Video video, DownloadOption picked, PlayPreferences wanted)
-        => downloader.Keep(video.Id, video.Title, new DownloadWish(picked.Quality, wanted.Downloads, wanted.Codecs, picked));
+    public DownloadJob Fetch(Video video, DownloadOption picked, PlayPreferences wanted, Guid by = default)
+        => downloader.Keep(video.Id, video.Title, new DownloadWish(picked.Quality, wanted.Downloads, wanted.Codecs, picked), by);
 
     /// <summary>
     /// Whether this quality, format and kind of frame rate of a video is on the server. A copy whose frame rate was not

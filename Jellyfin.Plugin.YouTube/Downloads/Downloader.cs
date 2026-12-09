@@ -94,10 +94,14 @@ public sealed class Downloader(
     /// <summary>Why the last download of a video failed; null when none did, or another was started since.</summary>
     public string? Failure(string videoId) => _failures.GetValueOrDefault(videoId);
 
-    /// <summary>A download nobody has to wait for: it runs to its end unless <see cref="Stop"/> is called.</summary>
-    public DownloadJob Keep(string videoId, string title, DownloadWish wish)
+    /// <summary>
+    /// A download nobody has to wait for: it runs to its end unless <see cref="Stop"/> is called. <paramref name="by"/>
+    /// is the user who asked for it, who may then <see cref="Leave"/> it; none (an administrator's) is left only by
+    /// stopping it.
+    /// </summary>
+    public DownloadJob Keep(string videoId, string title, DownloadWish wish, Guid by = default)
     {
-        var job = Join(videoId, title, wish, Guid.Empty);   // no player ever leaves under this id
+        var job = Join(videoId, title, wish, by);   // no player ever leaves under the empty id
         _ = job.Result.ContinueWith(
             static failed => _ = failed.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);

@@ -548,8 +548,8 @@ export default function (view) {
     };
 
     function autoNote() {
-        $('.ytAutoNote').textContent = Number($('#ytAutoDownloadMaxHeight').value) < Number($('#ytMinQuality').value)
-            ? 'This is below the preferred minimum quality of the Playback tab: plays use these copies all the same, and stream nothing better.'
+        $('.ytAutoNote').textContent = Number($('#ytDownloadPreferredHeight').value) > Number($('#ytDownloadMaxHeight').value)
+            ? 'The preferred resolution is above the max allowed one: downloads stop at the max.'
             : '';
     }
 
@@ -1463,7 +1463,7 @@ export default function (view) {
         body.style.cssText = 'display:grid;gap:1em;';
 
         // playback and whether they may search are saved together
-        const preferences = card(body, 'Playback and search', 'tune', 'ytUserSettings');
+        const preferences = card(body, 'Playback, downloads and search', 'tune', 'ytUserSettings');
         const minimum = choice(row(preferences, 'Preferred minimum quality'),
             [['', 'Server setting'], ...[360, 480, 720, 1080, 1440, 2160, 4320].map(q => [String(q), quality(q)])],
             user.minQuality === null ? '' : String(user.minQuality));
@@ -1472,6 +1472,9 @@ export default function (view) {
             [['', 'Server setting'], ['true', 'Download before playing'], ['false', 'Stream when possible']],
             user.preferDownload === null ? '' : String(user.preferDownload));
         prefer.className = 'ytUserPrefer';
+        const choose = choice(row(preferences, 'Download button', 'Whether the download button on a video\'s page lists the qualities to pick from, or always downloads in the automatic quality.'),
+            [['false', 'Automatic quality'], ['true', 'Choose quality']], String(user.chooseQuality === true));
+        choose.className = 'ytUserChoose';
         const searchRow = row(preferences, 'May search YouTube', 'Also needs search to be switched on for the server.');
         const toggle = element('label', searchRow, null, 'yt-switch');
         const allowed = element('input', toggle, null, 'ytUserSearch');
@@ -1484,6 +1487,7 @@ export default function (view) {
             SearchBlocked: !allowed.checked,
             MinQuality: minimum.value === '' ? null : Number(minimum.value),
             PreferDownload: prefer.value === '' ? null : prefer.value === 'true',
+            ChooseQuality: choose.value === 'true',
         }, 'Saved.'), 'is-primary ytUserSave');
         const clear = button(actions, 'Clear search results (' + user.searchResults + ')', 'delete_sweep',
             () => change('DELETE', 'search', undefined, 'Their search results are cleared.'), 'ytUserClear');

@@ -17,6 +17,7 @@ public sealed class SettingsFiles(PluginFolder folder)
         [
             nameof(PluginConfiguration.MaxHeight), nameof(PluginConfiguration.PreferredMinHeight), nameof(PluginConfiguration.CodecH264),
             nameof(PluginConfiguration.CodecVp9), nameof(PluginConfiguration.CodecAv1), nameof(PluginConfiguration.DirectPlay),
+            nameof(PluginConfiguration.AllowPlayNext),
             nameof(PluginConfiguration.SubtitleLanguages), nameof(PluginConfiguration.ReadAheadSeconds), nameof(PluginConfiguration.ReadAheadSpeed),
         ],
         ["downloads"] =
@@ -25,7 +26,8 @@ public sealed class SettingsFiles(PluginFolder folder)
             nameof(PluginConfiguration.DownloadPath), nameof(PluginConfiguration.DownloadMaxHeight), nameof(PluginConfiguration.DownloadMinHeight), nameof(PluginConfiguration.DownloadPreferredFps),
             nameof(PluginConfiguration.DownloadMaxMegabytes), nameof(PluginConfiguration.DownloadH264), nameof(PluginConfiguration.DownloadVp9),
             nameof(PluginConfiguration.DownloadAv1), nameof(PluginConfiguration.DownloadCodecOrder), nameof(PluginConfiguration.AutoDownloadCount),
-            nameof(PluginConfiguration.AutoDownloadMaxHeight),
+            nameof(PluginConfiguration.DownloadPreferredHeight), nameof(PluginConfiguration.AutoDownloadFollowed),
+            nameof(PluginConfiguration.AutoDownloadFollowedCount),
         ],
         ["checks"] = [nameof(PluginConfiguration.CheckVideos), nameof(PluginConfiguration.CheckIntervalSeconds)],
         ["creators"] =
@@ -144,11 +146,17 @@ public sealed class SettingsFiles(PluginFolder folder)
 
     private void Write(string group, PluginConfiguration settings) => folder.Keep(FileOf(group), Values(settings, group));
 
+    // what a setting was called before, for files and backups of earlier versions
+    private static readonly Dictionary<string, string> Renamed = new()
+    {
+        [nameof(PluginConfiguration.DownloadPreferredHeight)] = "AutoDownloadMaxHeight",
+    };
+
     private static bool Apply(PluginConfiguration settings, string group, Dictionary<string, JsonElement> values)
     {
         foreach (var name in Groups[group])
         {
-            if (!values.TryGetValue(name, out var value)) continue;   // added since the file was written
+            if (!values.TryGetValue(name, out var value) && !(Renamed.TryGetValue(name, out var before) && values.TryGetValue(before, out value))) continue;   // added since the file was written
             var property = Property(name);
             try
             {
